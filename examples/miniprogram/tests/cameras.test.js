@@ -41,7 +41,9 @@ test("settings sheet can bind and unbind phone", async () => {
   await binding;
   assert.equal(page.data.phone, "13800138000");
   assert.equal(app.globalData.phone, "13800138000");
+  assert.equal(page.data.settingsOpen, false);
 
+  page.openSettings();
   let modal;
   wx.showModal = (options) => { modal = options; };
   page.unbindPhone();
@@ -57,6 +59,47 @@ test("settings sheet can bind and unbind phone", async () => {
   assert.match(requests[3].url, /\/api\/boarding\/records$/);
   requests[3].success({ statusCode: 200, data: { records: [] } });
   await new Promise(setImmediate);
+});
+
+test("login without phone opens settings instead of completing login", async () => {
+  const page = createPage(indexDefinition);
+  let toast;
+  wx.showToast = (options) => { toast = options; };
+  app.login = async () => {
+    app.globalData.openid = "user-a";
+    app.globalData.sessionToken = "token-a";
+    app.globalData.phone = "";
+    app.globalData.role = "user";
+    return "user-a";
+  };
+  await page.loginWithWechat();
+  assert.equal(page.data.loggedIn, true);
+  assert.equal(page.data.phone, "");
+  assert.equal(page.data.settingsOpen, true);
+  assert.equal(toast.title, "请先绑定手机号");
+  assert.equal(requests.length, 0);
+  page.closeSettings();
+  assert.equal(page.data.settingsOpen, true);
+  assert.equal(toast.title, "请先绑定手机号");
+});
+
+test("login with phone proceeds to reload cameras", async () => {
+  const page = createPage(indexDefinition);
+  app.login = async () => {
+    app.globalData.openid = "user-a";
+    app.globalData.sessionToken = "token-a";
+    app.globalData.phone = "13800138000";
+    app.globalData.role = "user";
+    return "user-a";
+  };
+  const pending = page.loginWithWechat();
+  await new Promise(setImmediate);
+  assert.match(requests[0].url, /\/api\/boarding\/records$/);
+  requests[0].success({ statusCode: 200, data: { records: [] } });
+  await pending;
+  assert.equal(page.data.loggedIn, true);
+  assert.equal(page.data.phone, "13800138000");
+  assert.equal(page.data.settingsOpen, false);
 });
 
 function createPage(definition) {

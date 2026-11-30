@@ -19,12 +19,19 @@ Page({
   },
 
   onShow() {
-    const { openid, phone } = getApp().globalData;
+    const app = getApp();
+    const { openid, phone, role } = app.globalData;
+    const isAdmin = role === "admin";
     this.setData({
       openid,
       phone: phone || "",
       loggedIn: Boolean(openid),
+      isAdmin: this.data.isAdmin || isAdmin,
     });
+    if (openid && !phone && !isAdmin) {
+      this.setData({ settingsOpen: true, phoneDraft: "" });
+      return;
+    }
     if (openid && !this.data.loginBusy) this.reload();
   },
 
@@ -45,6 +52,10 @@ Page({
 
   closeSettings() {
     if (this.unloaded) return;
+    if (!this.data.isAdmin && this.data.loggedIn && !this.data.phone) {
+      wx.showToast({ title: "请先绑定手机号", icon: "none" });
+      return;
+    }
     this.setData({ settingsOpen: false, phoneDraft: "" });
   },
 
@@ -83,23 +94,32 @@ Page({
     const app = getApp();
     app.globalData.sessionToken = "";
     app.globalData.openid = "";
+    app.globalData.phone = "";
     app.globalData.role = "user";
-    this.setData({ loginBusy: true, error: "", settingsOpen: false });
+    this.setData({ loginBusy: true, error: "", settingsOpen: false, phone: "", phoneDraft: "" });
     return app.login()
       .then((openid) => {
         if (this.unloaded) return;
         if (!openid) throw new Error("微信登录未返回 OpenID");
+        const phone = app.globalData.phone || "";
+        const isAdmin = app.globalData.role === "admin";
         this.setData({
           openid,
-          phone: app.globalData.phone || "",
+          phone,
           loggedIn: true,
           loginBusy: false,
+          isAdmin,
         });
+        if (!phone && !isAdmin) {
+          this.setData({ settingsOpen: true, phoneDraft: "" });
+          wx.showToast({ title: "请先绑定手机号", icon: "none" });
+          return;
+        }
         return this.reload();
       })
       .catch((error) => {
         if (this.unloaded) return;
-        this.setData({ loginBusy: false, loggedIn: false, openid: "", error: error.message || "微信登录失败" });
+        this.setData({ loginBusy: false, loggedIn: false, openid: "", phone: "", error: error.message || "微信登录失败" });
       });
   },
 
@@ -124,6 +144,7 @@ Page({
           phone: app.globalData.phone,
           phoneDraft: "",
           contactBusy: false,
+          settingsOpen: false,
         });
         wx.showToast({ title: "已绑定", icon: "success" });
         return this.reload();
