@@ -43,9 +43,11 @@
       <text class="settings-label">绑定手机号</text>
       <input
         class="contact-input"
+        style="height: 128rpx; line-height: 44rpx;"
         type="number"
         maxlength="11"
         placeholder="11 位手机号"
+        placeholder-class="contact-placeholder"
         value="{{phoneDraft}}"
         bindinput="onPhone"
       />
