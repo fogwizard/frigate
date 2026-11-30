@@ -445,6 +445,9 @@ impl Db {
     }
 
     pub fn save_profile(&self, openid: &str, phone: &str) -> Result<usize> {
+        if phone.is_empty() {
+            return self.clear_profile(openid).map(|_| 0);
+        }
         if let Some(owner) = self.phone_owner(phone)? {
             if owner != openid {
                 anyhow::bail!("phone_bound_other_wechat");
@@ -465,6 +468,27 @@ impl Db {
             Err(e) => return Err(e.into()),
         }
         self.claim_contact_records(openid)
+    }
+
+    /// Clear phone binding and release store-assigned boarding rows for re-claim.
+    pub fn clear_profile(&self, openid: &str) -> Result<String> {
+        let phone = self.profile(openid)?;
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO mp_profiles(openid, phone, wechat_id, updated_at)
+             VALUES (?1, '', '', ?2)
+             ON CONFLICT(openid) DO UPDATE SET phone = '', wechat_id = '', updated_at = excluded.updated_at",
+            params![openid, now],
+        )?;
+        if !phone.is_empty() {
+            conn.execute(
+                "UPDATE boarding_records SET openid = ''
+                 WHERE openid = ?1 AND phone = ?2",
+                params![openid, phone],
+            )?;
+        }
+        Ok(phone)
     }
 
     /// Attach store-entered rows for this phone to the logged-in OpenID.

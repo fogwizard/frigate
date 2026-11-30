@@ -16,6 +16,8 @@ const contracts = [
   { name: "feed", invoke: () => api.feed("room-1"), path: "/devices/feed", method: "POST", data: { camera: "room-1" }, response: { success: true } },
   { name: "water", invoke: () => api.water("room-1"), path: "/devices/water", method: "POST", data: { camera: "room-1" }, response: { success: true } },
   { name: "door", invoke: () => api.openDoor(qrToken), path: "/doors/open", method: "POST", data: { qrToken }, response: { success: true, status: "accepted" } },
+  { name: "bind phone", invoke: () => api.saveProfile("13800138000"), path: "/api/miniprogram/profile", method: "POST", data: { phone: "13800138000" }, response: { phone: "13800138000" } },
+  { name: "unbind phone", invoke: () => api.clearProfile(), path: "/api/miniprogram/profile", method: "POST", data: { phone: "" }, response: { phone: "" } },
 ];
 
 beforeEach(() => {

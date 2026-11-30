@@ -71,13 +71,16 @@ pub async fn profile_save(
     let session = session_from_headers(&st, &headers)?;
     let phone = normalize_phone(&body.phone)?;
     if phone.is_empty() {
-        return Err(AppError::bad_request("请填写手机号"));
+        st.db
+            .clear_profile(&session.openid)
+            .map_err(AppError::internal)?;
+        return Ok(Json(json!({ "phone": "", "claimed": 0 })));
     }
     let claimed = match st.db.save_profile(&session.openid, &phone) {
         Ok(n) => n,
         Err(e) if e.to_string().contains("phone_bound_other_wechat") => {
             return Err(AppError::bad_request(
-                "该手机号已绑定其他微信，请联系管理员解绑",
+                "该手机号已绑定其他微信，请先解绑或更换号码",
             ));
         }
         Err(e) => return Err(AppError::internal(e)),
@@ -1232,6 +1235,68 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(again.0["phone"], "13900139000");
+    }
+
+    #[tokio::test]
+    async fn user_can_unbind_phone_and_another_wechat_can_claim_it() {
+        let (st, _, first) = setup(vec![]);
+        let second = st
+            .db
+            .create_session("demo-user-2", "user", 3600)
+            .unwrap();
+        boarding_assign(
+            State(st.clone()),
+            Json(AssignBody {
+                phone: "13700137000".into(),
+                camera: "cam1".into(),
+                number: "07".into(),
+                label: "寄养房 07".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        profile_save(
+            State(st.clone()),
+            auth(&first),
+            Json(ProfileBody {
+                phone: "13700137000".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let mine = boarding_records(State(st.clone()), auth(&first))
+            .await
+            .unwrap();
+        assert_eq!(mine.0["records"].as_array().unwrap().len(), 1);
+
+        let cleared = profile_save(
+            State(st.clone()),
+            auth(&first),
+            Json(ProfileBody {
+                phone: "".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cleared.0["phone"], "");
+        let after_clear = boarding_records(State(st.clone()), auth(&first))
+            .await
+            .unwrap();
+        assert_eq!(after_clear.0["records"].as_array().unwrap().len(), 0);
+
+        let claimed = profile_save(
+            State(st.clone()),
+            auth(&second),
+            Json(ProfileBody {
+                phone: "137-0013-7000".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(claimed.0["phone"], "13700137000");
+        assert_eq!(claimed.0["claimed"].as_u64(), Some(1));
+        let theirs = boarding_records(State(st), auth(&second)).await.unwrap();
+        assert_eq!(theirs.0["records"][0]["camera"], "cam1");
     }
 
     #[tokio::test]

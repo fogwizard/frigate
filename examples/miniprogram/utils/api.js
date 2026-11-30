@@ -103,6 +103,14 @@ function saveProfile(phone) {
   });
 }
 
+function clearProfile() {
+  return request("/api/miniprogram/profile", {
+    method: "POST",
+    data: { phone: "" },
+    operation: "profile_clear",
+  });
+}
+
 function loginWithCode(code) {
   const path = getApp().globalData.loginPath;
   if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
@@ -226,6 +234,7 @@ module.exports = {
   boardingOrder,
   loginWithCode,
   saveProfile,
+  clearProfile,
   listStreams,
   playUrl,
   feed,

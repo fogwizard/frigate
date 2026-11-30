@@ -12,6 +12,7 @@ Page({
     phone: "",
     phoneDraft: "",
     contactBusy: false,
+    settingsOpen: false,
     loggedIn: false,
     loginBusy: false,
     isAdmin: false,
@@ -29,6 +30,22 @@ Page({
 
   onUnload() {
     this.unloaded = true;
+  },
+
+  noop() {},
+
+  openSettings() {
+    if (this.unloaded || !this.data.loggedIn) return;
+    this.setData({
+      settingsOpen: true,
+      phoneDraft: "",
+      error: "",
+    });
+  },
+
+  closeSettings() {
+    if (this.unloaded) return;
+    this.setData({ settingsOpen: false, phoneDraft: "" });
   },
 
   reload() {
@@ -67,7 +84,7 @@ Page({
     app.globalData.sessionToken = "";
     app.globalData.openid = "";
     app.globalData.role = "user";
-    this.setData({ loginBusy: true, error: "" });
+    this.setData({ loginBusy: true, error: "", settingsOpen: false });
     return app.login()
       .then((openid) => {
         if (this.unloaded) return;
@@ -108,20 +125,58 @@ Page({
           phoneDraft: "",
           contactBusy: false,
         });
-        wx.showToast({ title: "已保存", icon: "success" });
+        wx.showToast({ title: "已绑定", icon: "success" });
         return this.reload();
       })
       .catch((error) => {
         if (this.unloaded) return;
-        const message = error.message || "保存失败";
+        const message = error.message || "绑定失败";
         this.setData({ contactBusy: false, error: message });
         wx.showToast({ title: message, icon: "none", duration: 3000 });
       });
   },
 
+  unbindPhone() {
+    if (this.unloaded || this.data.contactBusy || !this.data.loggedIn || !this.data.phone) return;
+    wx.showModal({
+      title: "解除绑定",
+      content: `确定解除手机号 ${this.data.phone} 吗？解绑后需重新绑定才能认领门店寄养。`,
+      confirmText: "解绑",
+      confirmColor: "#b43e3e",
+      success: (res) => {
+        if (!res.confirm || this.unloaded) return;
+        this.setData({ contactBusy: true, error: "" });
+        api.clearProfile()
+          .then((saved) => {
+            if (this.unloaded) return;
+            const app = getApp();
+            app.globalData.phone = saved.phone || "";
+            this.setData({
+              phone: "",
+              phoneDraft: "",
+              contactBusy: false,
+            });
+            wx.showToast({ title: "已解绑", icon: "success" });
+            return this.reload();
+          })
+          .catch((error) => {
+            if (this.unloaded) return;
+            const message = error.message || "解绑失败";
+            this.setData({ contactBusy: false, error: message });
+            wx.showToast({ title: message, icon: "none", duration: 3000 });
+          });
+      },
+    });
+  },
+
   openMyBoarding() {
     if (this.unloaded) return;
     if (!getApp().globalData.openid) return this.loginWithWechat();
+    if (!this.data.isAdmin && !this.data.phone) {
+      this.openSettings();
+      wx.showToast({ title: "请先绑定手机号", icon: "none" });
+      return;
+    }
     if (!this.data.loading) this.reload();
   },
 

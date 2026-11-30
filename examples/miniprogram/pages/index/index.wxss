@@ -2,6 +2,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 20rpx;
   padding: 32rpx;
   border-bottom: 1rpx solid #dce2e0;
 }
@@ -30,12 +31,48 @@
   word-break: break-all;
 }
 
-.contact-card {
-  margin: 0 32rpx 12rpx;
-  padding: 24rpx;
-  background: #fff;
-  border: 1rpx solid #dce2e0;
+.account-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 16rpx;
+}
+
+.settings-icon {
+  position: relative;
+  width: 72rpx;
+  height: 72rpx;
   border-radius: 16rpx;
+  background: #e8efec;
+}
+
+.settings-icon-hover {
+  background: #d7e4de;
+}
+
+.gear-outer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34rpx;
+  height: 34rpx;
+  margin: -17rpx 0 0 -17rpx;
+  border: 6rpx solid #167753;
+  border-radius: 10rpx;
+  box-sizing: border-box;
+  transform: rotate(45deg);
+}
+
+.gear-inner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14rpx;
+  height: 14rpx;
+  margin: -7rpx 0 0 -7rpx;
+  border-radius: 50%;
+  background: inherit;
+  box-shadow: 0 0 0 5rpx #167753;
 }
 
 .contact-input {
@@ -48,11 +85,12 @@
 
 .contact-save {
   margin: 20rpx 0 0;
+  width: 100%;
 }
 
 .login-button {
   flex-shrink: 0;
-  margin: 0 0 0 24rpx;
+  margin: 0;
   min-height: 72rpx;
   line-height: 72rpx;
   padding: 0 28rpx;
@@ -63,6 +101,89 @@
 }
 
 .login-button::after {
+  border: none;
+}
+
+.settings-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(20, 32, 28, 0.45);
+}
+
+.settings-sheet {
+  width: 100%;
+  padding: 28rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
+  border-radius: 28rpx 28rpx 0 0;
+  background: #f5f7f6;
+  box-sizing: border-box;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+
+.settings-title {
+  font-size: 34rpx;
+  font-weight: 600;
+}
+
+.settings-close {
+  padding: 8rpx 0 8rpx 24rpx;
+  color: #167753;
+  font-size: 28rpx;
+}
+
+.settings-hint {
+  display: block;
+  margin-bottom: 24rpx;
+  color: #67726f;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.settings-label {
+  display: block;
+  color: #67726f;
+  font-size: 24rpx;
+}
+
+.settings-bound,
+.settings-bind {
+  padding: 24rpx;
+  background: #fff;
+  border: 1rpx solid #dce2e0;
+  border-radius: 16rpx;
+}
+
+.settings-phone {
+  display: block;
+  margin: 12rpx 0 24rpx;
+  font-size: 40rpx;
+  font-weight: 600;
+  letter-spacing: 2rpx;
+}
+
+.settings-danger {
+  margin: 0;
+  min-height: 72rpx;
+  line-height: 72rpx;
+  background: #fff;
+  color: #b43e3e;
+  border: 1rpx solid #e2b6b6;
+  border-radius: 12rpx;
+  font-size: 28rpx;
+}
+
+.settings-danger::after {
   border: none;
 }
 

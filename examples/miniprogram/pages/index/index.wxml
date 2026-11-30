@@ -1,17 +1,63 @@
 <view class="account-bar">
   <view class="account-copy">
-    <text class="hint">微信 OpenID</text>
+    <text class="hint">微信账号</text>
     <text class="account-id">{{loginBusy ? '正在登录' : (loggedIn ? '已登录' : '未登录')}}</text>
     <text wx:if="{{loggedIn && phone}}" class="openid-line" selectable>手机号 {{phone}}</text>
+    <text wx:elif="{{loggedIn}}" class="openid-line">未绑定手机号</text>
   </view>
-  <view wx:if="{{loggedIn && !phone}}" class="contact-card">
-    <text class="hint">门店按手机号登记寄养。请填写和门店一致的手机号。</text>
-    <input class="contact-input" type="number" maxlength="11" placeholder="手机号" value="{{phoneDraft}}" bindinput="onPhone"/>
-    <button class="login-button contact-save" bindtap="saveContact" loading="{{contactBusy}}" disabled="{{contactBusy}}">保存手机号</button>
+  <view class="account-actions">
+    <view
+      wx:if="{{loggedIn}}"
+      class="settings-icon"
+      bindtap="openSettings"
+      hover-class="settings-icon-hover"
+      aria-role="button"
+      aria-label="账号设置"
+    >
+      <view class="gear-outer"></view>
+      <view class="gear-inner"></view>
+    </view>
+    <button class="login-button" bindtap="loginWithWechat" loading="{{loginBusy}}" disabled="{{loginBusy}}">
+      {{loggedIn ? '重新登录' : '微信登录'}}
+    </button>
   </view>
-  <button class="login-button" bindtap="loginWithWechat" loading="{{loginBusy}}" disabled="{{loginBusy}}">
-    {{loggedIn ? '重新登录' : '微信登录'}}
-  </button>
+</view>
+
+<view wx:if="{{settingsOpen}}" class="settings-mask" catchtouchmove="noop">
+  <view class="settings-sheet" catchtap="noop">
+    <view class="settings-head">
+      <text class="settings-title">账号设置</text>
+      <text class="settings-close" bindtap="closeSettings">关闭</text>
+    </view>
+    <text class="settings-hint">门店按手机号登记寄养。请填写和门店一致的手机号；换号前请先解绑。</text>
+    <view wx:if="{{phone}}" class="settings-bound">
+      <text class="settings-label">当前绑定</text>
+      <text class="settings-phone" selectable>{{phone}}</text>
+      <button
+        class="settings-danger"
+        bindtap="unbindPhone"
+        loading="{{contactBusy}}"
+        disabled="{{contactBusy}}"
+      >解除绑定</button>
+    </view>
+    <view wx:else class="settings-bind">
+      <text class="settings-label">绑定手机号</text>
+      <input
+        class="contact-input"
+        type="number"
+        maxlength="11"
+        placeholder="11 位手机号"
+        value="{{phoneDraft}}"
+        bindinput="onPhone"
+      />
+      <button
+        class="login-button contact-save"
+        bindtap="saveContact"
+        loading="{{contactBusy}}"
+        disabled="{{contactBusy}}"
+      >绑定手机号</button>
+    </view>
+  </view>
 </view>
 
 <view class="services">

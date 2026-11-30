@@ -15,7 +15,48 @@ beforeEach((context) => {
   requests = [];
   app = { globalData: { openid: "user-a", sessionToken: "token-a", apiBase: "https://api.example.com", boardingPath: "/api/boarding" }, async login() {} };
   global.getApp = () => app;
-  global.wx = { request(options) { requests.push(options); }, setNavigationBarTitle() {}, showToast() {} };
+  global.wx = {
+    request(options) { requests.push(options); },
+    setNavigationBarTitle() {},
+    showToast() {},
+    showModal() {},
+  };
+});
+
+test("settings sheet can bind and unbind phone", async () => {
+  const page = createPage(indexDefinition);
+  page.setData({ loggedIn: true, phone: "", settingsOpen: false });
+  page.openSettings();
+  assert.equal(page.data.settingsOpen, true);
+  page.onPhone({ detail: { value: "13800138000" } });
+  const binding = page.saveContact();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "POST");
+  assert.match(requests[0].url, /\/api\/miniprogram\/profile$/);
+  assert.deepEqual(requests[0].data, { phone: "13800138000" });
+  requests[0].success({ statusCode: 200, data: { phone: "13800138000", claimed: 0 } });
+  await new Promise(setImmediate);
+  assert.match(requests[1].url, /\/api\/boarding\/records$/);
+  requests[1].success({ statusCode: 200, data: { records: [] } });
+  await binding;
+  assert.equal(page.data.phone, "13800138000");
+  assert.equal(app.globalData.phone, "13800138000");
+
+  let modal;
+  wx.showModal = (options) => { modal = options; };
+  page.unbindPhone();
+  assert.equal(modal.title, "解除绑定");
+  modal.success({ confirm: true });
+  await new Promise(setImmediate);
+  const clearRequest = requests[2];
+  assert.deepEqual(clearRequest.data, { phone: "" });
+  clearRequest.success({ statusCode: 200, data: { phone: "", claimed: 0 } });
+  await new Promise(setImmediate);
+  assert.equal(page.data.phone, "");
+  assert.equal(app.globalData.phone, "");
+  assert.match(requests[3].url, /\/api\/boarding\/records$/);
+  requests[3].success({ statusCode: 200, data: { records: [] } });
+  await new Promise(setImmediate);
 });
 
 function createPage(definition) {
