@@ -73,10 +73,15 @@ pub async fn profile_save(
     if phone.is_empty() {
         return Err(AppError::bad_request("请填写手机号"));
     }
-    let claimed = st
-        .db
-        .save_profile(&session.openid, &phone)
-        .map_err(AppError::internal)?;
+    let claimed = match st.db.save_profile(&session.openid, &phone) {
+        Ok(n) => n,
+        Err(e) if e.to_string().contains("phone_bound_other_wechat") => {
+            return Err(AppError::bad_request(
+                "该手机号已绑定其他微信，请联系管理员解绑",
+            ));
+        }
+        Err(e) => return Err(AppError::internal(e)),
+    };
     Ok(Json(json!({ "phone": phone, "claimed": claimed })))
 }
 
@@ -1189,6 +1194,44 @@ mod tests {
         assert_eq!(saved.0["claimed"].as_u64(), Some(1));
         let after = boarding_records(State(st), auth(&user)).await.unwrap();
         assert_eq!(after.0["records"][0]["camera"], "cam1");
+    }
+
+    #[tokio::test]
+    async fn second_wechat_cannot_bind_a_phone_already_claimed() {
+        let (st, _, first) = setup(vec![]);
+        let second = st
+            .db
+            .create_session("demo-user-2", "user", 3600)
+            .unwrap();
+        profile_save(
+            State(st.clone()),
+            auth(&first),
+            Json(ProfileBody {
+                phone: "13900139000".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let err = profile_save(
+            State(st.clone()),
+            auth(&second),
+            Json(ProfileBody {
+                phone: "139-0013-9000".into(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err_status(err), StatusCode::BAD_REQUEST);
+        let again = profile_save(
+            State(st),
+            auth(&first),
+            Json(ProfileBody {
+                phone: "13900139000".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.0["phone"], "13900139000");
     }
 
     #[tokio::test]

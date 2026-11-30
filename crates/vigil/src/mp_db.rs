@@ -130,6 +130,36 @@ impl Db {
         );
         conn.execute("UPDATE mp_profiles SET wechat_id = ''", [])?;
         conn.execute("UPDATE boarding_records SET wechat_id = ''", [])?;
+        // One non-empty phone → one WeChat. Keep the earliest binder; clear later dupes.
+        let dupes: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT p.openid
+                 FROM mp_profiles p
+                 WHERE p.phone != ''
+                   AND EXISTS (
+                     SELECT 1 FROM mp_profiles o
+                     WHERE o.phone = p.phone
+                       AND o.openid != p.openid
+                       AND (
+                         o.updated_at < p.updated_at
+                         OR (o.updated_at = p.updated_at AND o.openid < p.openid)
+                       )
+                   )",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for openid in dupes {
+            conn.execute(
+                "UPDATE mp_profiles SET phone = '' WHERE openid = ?1",
+                params![openid],
+            )?;
+        }
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_mp_profiles_phone_unique
+             ON mp_profiles(phone) WHERE phone != ''",
+            [],
+        )?;
         Ok(())
     }
 
@@ -398,14 +428,42 @@ impl Db {
         Ok(row.unwrap_or_default())
     }
 
+    /// OpenID that currently owns this non-empty phone, if any.
+    pub fn phone_owner(&self, phone: &str) -> Result<Option<String>> {
+        if phone.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT openid FROM mp_profiles WHERE phone = ?1 LIMIT 1",
+                params![phone],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
     pub fn save_profile(&self, openid: &str, phone: &str) -> Result<usize> {
+        if let Some(owner) = self.phone_owner(phone)? {
+            if owner != openid {
+                anyhow::bail!("phone_bound_other_wechat");
+            }
+        }
         let now = Utc::now().to_rfc3339();
-        self.lock()?.execute(
+        let result = self.lock()?.execute(
             "INSERT INTO mp_profiles(openid, phone, wechat_id, updated_at)
              VALUES (?1, ?2, '', ?3)
              ON CONFLICT(openid) DO UPDATE SET phone = excluded.phone, wechat_id = '', updated_at = excluded.updated_at",
             params![openid, phone, now],
-        )?;
+        );
+        match result {
+            Ok(_) => {}
+            Err(e) if e.to_string().contains("UNIQUE") || e.to_string().contains("unique") => {
+                anyhow::bail!("phone_bound_other_wechat");
+            }
+            Err(e) => return Err(e.into()),
+        }
         self.claim_contact_records(openid)
     }
 

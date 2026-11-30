@@ -113,7 +113,9 @@ Page({
       })
       .catch((error) => {
         if (this.unloaded) return;
-        this.setData({ contactBusy: false, error: error.message || "保存失败" });
+        const message = error.message || "保存失败";
+        this.setData({ contactBusy: false, error: message });
+        wx.showToast({ title: message, icon: "none", duration: 3000 });
       });
   },
 
