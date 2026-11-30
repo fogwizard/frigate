@@ -1,8 +1,6 @@
 # Phone origin: https://rujibao.cn (TrustAsia cert in /etc/caddy/certs).
-# stream.public_base / miniprogram apiBase must match.
-#
-# Tencent may intercept public HTTP/HTTPS for Host rujibao.cn until ICP 备案
-# is cleared (DNSPod webblock). Raw IP on :80 keeps the old allowlist working.
+# stream.public_base / miniprogram apiBase must match (ICP 备案已通过).
+# Raw IP on :80 remains for direct IP access / legacy clients.
 #
 # Install: sudo cp packaging/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
 

@@ -5,8 +5,8 @@ App({
   globalData: {
     // 与 config/default.yaml 的 stream.public_base 保持一致。
     // 登录和寄养查询走这台公网机器的 Caddy 白名单，再由 FRP 回到 Mac 的 127.0.0.1:8970。
-    // 暂回 IP，保证真机调试可登录；HTTPS 域名需合法域名 + 手机能 TLS 后再改。
-    apiBase: "http://122.51.106.239",
+    // 备案已通过，使用 HTTPS 域名；小程序后台需配置 request 合法域名 https://rujibao.cn。
+    apiBase: "https://rujibao.cn",
     loginPath: "/api/miniprogram/login",
     feedPath: "/api/feeding",
     waterPath: "/api/watering",
