@@ -2,7 +2,7 @@
   <view class="account-copy">
     <text class="hint">微信账号</text>
     <text class="account-id">{{loginBusy ? '正在登录' : (loggedIn ? '已登录' : '未登录')}}</text>
-    <text wx:if="{{loggedIn && phone}}" class="openid-line" selectable>手机号 {{phone}}</text>
+    <text wx:if="{{loggedIn && phone}}" class="openid-line" selectable>{{phone}}</text>
     <text wx:elif="{{loggedIn}}" class="openid-line">未绑定手机号</text>
   </view>
   <view class="account-actions">
