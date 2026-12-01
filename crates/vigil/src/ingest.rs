@@ -543,7 +543,9 @@ async fn spawn_combined_ffmpeg(
             "-fifo_format".into(),
             "rtsp".into(),
             "-format_opts".into(),
-            "rtsp_transport=tcp".into(),
+            // The fifo wrapper does not forward output flags to the inner RTSP
+            // muxer. AAC still emits dts=-1024 there unless this is set on it.
+            "rtsp_transport=tcp:avoid_negative_ts=disabled".into(),
             "-queue_size".into(),
             "120".into(),
             "-drop_pkts_on_overflow".into(),
