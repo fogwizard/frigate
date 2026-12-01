@@ -294,6 +294,21 @@ fn push_usb_encoder(args: &mut Vec<String>, qsv: bool, low_delay: bool) {
     }
 }
 
+/// Silent AAC for the go2rtc publish. `wallclock` must match the video input:
+/// RTSP cameras stamp wall-clock PTS, USB cameras start at zero.
+fn push_silent_audio_input(args: &mut Vec<String>, wallclock: bool) {
+    if wallclock {
+        args.extend(["-use_wallclock_as_timestamps".into(), "1".into()]);
+    }
+    args.extend([
+        "-re".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        "anullsrc=channel_layout=mono:sample_rate=8000".into(),
+    ]);
+}
+
 fn push_dahua_rtsp_input_args(args: &mut Vec<String>, source: &str) {
     args.extend([
         "-rtsp_transport".into(),
@@ -441,12 +456,11 @@ async fn spawn_combined_ffmpeg(
     // WeChat live-player rejects a video-only FLV. This silent track is only
     // published to go2rtc; recordings and detection stay video-only.
     if do_restream {
-        args.extend([
-            "-f".into(),
-            "lavfi".into(),
-            "-i".into(),
-            "anullsrc=channel_layout=mono:sample_rate=8000".into(),
-        ]);
+        // Camera video uses wall-clock PTS. anullsrc starts at 0 and, without
+        // -re, emits as fast as the encoder runs. The RTSP interleaver then
+        // blocks every output, go2rtc closes the socket, and the next AAC
+        // write is "Broken pipe" on aost#2:1/aac.
+        push_silent_audio_input(&mut args, !usb_mode);
     }
 
     // Output 0: recording — copy for RTSP; re-encode for USB.
@@ -510,10 +524,29 @@ async fn spawn_combined_ffmpeg(
             "0".into(),
             "-muxpreload".into(),
             "0".into(),
+            // Do not hold the camera pipe while waiting to interleave audio.
+            "-max_interleave_delta".into(),
+            "0".into(),
+            // A dead go2rtc socket used to block this process and force a full
+            // restart. The fifo thread drops overflow and dials RTSP again.
             "-f".into(),
+            "fifo".into(),
+            "-fifo_format".into(),
             "rtsp".into(),
-            "-rtsp_transport".into(),
-            "tcp".into(),
+            "-format_opts".into(),
+            "rtsp_transport=tcp".into(),
+            "-queue_size".into(),
+            "120".into(),
+            "-drop_pkts_on_overflow".into(),
+            "1".into(),
+            "-attempt_recovery".into(),
+            "1".into(),
+            "-recover_any_error".into(),
+            "1".into(),
+            "-recovery_wait_time".into(),
+            "2".into(),
+            "-restart_with_keyframe".into(),
+            "1".into(),
             publish,
         ]);
     }
@@ -859,6 +892,22 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["-allowed_media_types", "video"]));
         assert!(args.windows(2).any(|w| w == ["-user_agent", "Dahua Rtsp Client"]));
         assert!(args.windows(2).any(|w| w == ["-timeout", "5000000"]));
+    }
+
+    #[test]
+    fn silent_audio_is_realtime_and_matches_rtsp_clock() {
+        let mut rtsp = Vec::new();
+        push_silent_audio_input(&mut rtsp, true);
+        assert!(rtsp.windows(2).any(|w| w == ["-use_wallclock_as_timestamps", "1"]));
+        let re = rtsp.iter().position(|a| a == "-re").unwrap();
+        let input = rtsp.iter().position(|a| a == "-i").unwrap();
+        assert!(re < input);
+        assert_eq!(rtsp.last().map(String::as_str), Some("anullsrc=channel_layout=mono:sample_rate=8000"));
+
+        let mut usb = Vec::new();
+        push_silent_audio_input(&mut usb, false);
+        assert!(!usb.iter().any(|a| a == "-use_wallclock_as_timestamps"));
+        assert!(usb.iter().any(|a| a == "-re"));
     }
 
     #[test]
