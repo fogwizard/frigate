@@ -517,16 +517,25 @@ async fn spawn_combined_ffmpeg(
             "8000".into(),
             "-ac".into(),
             "1".into(),
+            // AAC priming is 1024 samples, so the first packet is dts=-1024.
+            // The RTSP muxer then logs "failed to avoid negative timestamp
+            // -1024 in stream 1" and stops interleaving, which stalls raw frames.
+            "-bsf:a".into(),
+            "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS".into(),
         ]);
         args.extend([
             "-muxdelay".into(),
             "0".into(),
             "-muxpreload".into(),
             "0".into(),
-            // Keep audio and video within 0.5s. The default 10s stall blocks
-            // the raw frame pipe; 0 lets video run away from the silent track.
+            // The camera input sets avoid_negative_ts globally. Leave this
+            // output's timestamps as the bitstream filters produced them.
+            "-avoid_negative_ts".into(),
+            "disabled".into(),
+            // Cover the RTSP probe gap so the first video frame can meet
+            // audio that already started, without the 10s default hold.
             "-max_interleave_delta".into(),
-            "500000".into(),
+            "2000000".into(),
             // A dead go2rtc socket used to block this process and force a full
             // restart. The fifo thread drops overflow and dials RTSP again.
             "-f".into(),
