@@ -81,7 +81,6 @@ fn force_kill_pid(pid: u32) {
 pub fn apply_spawn_hooks(cmd: &mut tokio::process::Command) {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::process::CommandExt;
         unsafe {
             cmd.pre_exec(|| {
                 // Kernel sends SIGTERM to this process when the parent dies.

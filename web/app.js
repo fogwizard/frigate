@@ -545,8 +545,12 @@ document.addEventListener("click", (ev) => {
 loadLive();
 refreshHealth();
 setInterval(refreshHealth, 5000);
-setInterval(refreshSnapshots, 200);
-setInterval(refreshBoxes, 500);
+setInterval(() => {
+  if (!document.hidden) refreshSnapshots();
+}, 200);
+setInterval(() => {
+  if (!document.hidden) refreshBoxes();
+}, 500);
 setInterval(() => {
   if ($("#page-live").classList.contains("active") && !$("#live-grid .card")) loadLive();
 }, 10000);

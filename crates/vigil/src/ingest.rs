@@ -679,7 +679,14 @@ async fn read_raw_loop<R: AsyncReadExt + Unpin>(
 
         // JPEG is only the fallback preview. Encoding it inline stalled the raw pipe,
         // which stalled the go2rtc restream on the same FFmpeg process.
-        if last_jpeg.elapsed() >= Duration::from_millis(200) && !jpeg_busy.load(Ordering::Relaxed) {
+        // The web grid asks every 200ms. With nobody watching, one frame every
+        // 5s is enough for the feed snapshot and does not encode four JPEGs continuously.
+        let jpeg_every = if crate::api::live_snapshot_hot(&camera) {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_secs(5)
+        };
+        if last_jpeg.elapsed() >= jpeg_every && !jpeg_busy.load(Ordering::Relaxed) {
             last_jpeg = Instant::now();
             let rgb = slot_w.payload().to_vec();
             let path = live_dir.join(format!("{camera}.jpg"));

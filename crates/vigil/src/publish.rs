@@ -336,6 +336,13 @@ async fn supervise() {
         let Some(api) = API.get() else {
             continue;
         };
+        let busy = {
+            let guard = SLOTS.lock().expect("phone slots");
+            guard.as_ref().is_some_and(|slots| !slots.is_empty())
+        };
+        if !busy {
+            continue;
+        }
         let Ok(counts) = consumer_counts(&client, api).await else {
             continue;
         };

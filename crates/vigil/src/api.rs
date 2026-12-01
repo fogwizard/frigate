@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,6 +18,24 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 use vigil_common::{Config, HealthStatus, StatusResponse};
+
+static LIVE_SNAPSHOT_AT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// The web grid polls a camera snapshot. While that is happening, encode a fresh preview.
+pub(crate) fn note_live_snapshot(camera: &str) {
+    let mut guard = LIVE_SNAPSHOT_AT.lock().unwrap_or_else(|err| err.into_inner());
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(camera.to_string(), Instant::now());
+}
+
+pub(crate) fn live_snapshot_hot(camera: &str) -> bool {
+    let guard = LIVE_SNAPSHOT_AT.lock().unwrap_or_else(|err| err.into_inner());
+    guard
+        .as_ref()
+        .and_then(|seen| seen.get(camera))
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+}
 
 pub struct AppState {
     pub cfg: Arc<Config>,
@@ -273,7 +292,7 @@ async fn event_snapshot(
     let path = ev
         .snapshot_path
         .ok_or_else(|| AppError::not_found("snapshot not available"))?;
-    serve_stored(&st.cfg.snapshots_dir(), &path, &headers)
+    serve_stored(&st.cfg.snapshots_dir(), &path, &headers).await
 }
 
 async fn event_clip(
@@ -289,7 +308,7 @@ async fn event_clip(
     let path = ev
         .clip_path
         .ok_or_else(|| AppError::not_found("clip not available"))?;
-    serve_stored(&st.cfg.clips_dir(), &path, &headers)
+    serve_stored(&st.cfg.clips_dir(), &path, &headers).await
 }
 
 async fn recording_file(
@@ -302,51 +321,71 @@ async fn recording_file(
         .get_segment(id)
         .map_err(AppError::internal)?
         .ok_or_else(|| AppError::not_found("recording not found"))?;
-    serve_stored(&st.cfg.recordings_dir(), &seg.path, &headers)
+    serve_stored(&st.cfg.recordings_dir(), &seg.path, &headers).await
 }
 
-fn serve_stored(root: &std::path::Path, stored: &str, headers: &HeaderMap) -> Result<Response, AppError> {
+async fn serve_stored(
+    root: &std::path::Path,
+    stored: &str,
+    headers: &HeaderMap,
+) -> Result<Response, AppError> {
     let file = std::path::PathBuf::from(stored);
     let canon = file.canonicalize().map_err(|_| AppError::not_found("not found"))?;
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     if !canon.starts_with(&root) {
         return Err(AppError::not_found("not found"));
     }
-    let bytes = std::fs::read(&canon).map_err(AppError::internal)?;
     let ctype = if canon.extension().and_then(|e| e.to_str()) == Some("mp4") {
         "video/mp4"
     } else {
         "image/jpeg"
     };
-    Ok(ranged_bytes(bytes, ctype, headers))
+    stream_file(&canon, ctype, headers).await
 }
 
-fn ranged_bytes(bytes: Vec<u8>, ctype: &'static str, headers: &HeaderMap) -> Response {
-    let len = bytes.len() as u64;
+async fn stream_file(
+    path: &std::path::Path,
+    ctype: &'static str,
+    headers: &HeaderMap,
+) -> Result<Response, AppError> {
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| AppError::not_found("not found"))?;
+    let len = file.metadata().await.map_err(AppError::internal)?.len();
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .and_then(|h| parse_byte_range(h, len));
-    if let Some((start, end)) = range {
-        let slice = bytes[start as usize..=end as usize].to_vec();
+    let (status, start, end) = if let Some((start, end)) = range {
+        (StatusCode::PARTIAL_CONTENT, start, end)
+    } else if len == 0 {
         return Response::builder()
-            .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, ctype)
             .header(header::ACCEPT_RANGES, "bytes")
-            .header(
-                header::CONTENT_RANGE,
-                format!("bytes {start}-{end}/{len}"),
-            )
-            .header(header::CONTENT_LENGTH, slice.len())
-            .body(Body::from(slice))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    }
-    Response::builder()
+            .header(header::CONTENT_LENGTH, "0")
+            .body(Body::empty())
+            .map_err(AppError::internal);
+    } else {
+        (StatusCode::OK, 0, len - 1)
+    };
+    let take = end - start + 1;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    file.seek(std::io::SeekFrom::Start(start))
+        .await
+        .map_err(AppError::internal)?;
+    let stream = tokio_util::io::ReaderStream::new(file.take(take));
+    let mut builder = Response::builder()
+        .status(status)
         .header(header::CONTENT_TYPE, ctype)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, bytes.len())
-        .body(Body::from(bytes))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        .header(header::CONTENT_LENGTH, take);
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{len}"),
+        );
+    }
+    builder.body(Body::from_stream(stream)).map_err(AppError::internal)
 }
 
 fn parse_byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
@@ -393,11 +432,11 @@ async fn snapshot(
     State(st): State<Arc<AppState>>,
     Path(cam): Path<String>,
 ) -> Result<Response, AppError> {
+    note_live_snapshot(&cam);
     let path = st.cfg.live_snapshots_dir().join(format!("{cam}.jpg"));
-    if !path.exists() {
-        return Err(AppError::not_found("snapshot not available"));
-    }
-    let bytes = std::fs::read(&path).map_err(AppError::internal)?;
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| AppError::not_found("snapshot not available"))?;
     Ok((
         [(axum::http::header::CONTENT_TYPE, "image/jpeg")],
         bytes,
@@ -432,15 +471,22 @@ async fn streams_auth(
 
 async fn media_file(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Result<Response, AppError> {
-    let base = st.cfg.paths.data_dir.canonicalize().unwrap_or_else(|_| st.cfg.paths.data_dir.clone());
+    let base = st
+        .cfg
+        .paths
+        .data_dir
+        .canonicalize()
+        .unwrap_or_else(|_| st.cfg.paths.data_dir.clone());
     let joined = base.join(&path);
-    let canon = joined.canonicalize().map_err(|_| AppError::not_found("not found"))?;
+    let canon = joined
+        .canonicalize()
+        .map_err(|_| AppError::not_found("not found"))?;
     if !canon.starts_with(&base) {
         return Err(AppError::not_found("not found"));
     }
-    let bytes = std::fs::read(&canon).map_err(AppError::internal)?;
     let ctype = if path.ends_with(".mp4") {
         "video/mp4"
     } else if path.ends_with(".jpg") || path.ends_with(".jpeg") {
@@ -448,7 +494,7 @@ async fn media_file(
     } else {
         "application/octet-stream"
     };
-    Ok(([(axum::http::header::CONTENT_TYPE, ctype)], bytes).into_response())
+    stream_file(&canon, ctype, &headers).await
 }
 
 #[derive(Debug)]
