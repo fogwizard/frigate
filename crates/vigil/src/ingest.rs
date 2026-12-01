@@ -7,8 +7,8 @@ use crate::record;
 use anyhow::{Context, Result};
 use chrono::Local;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
@@ -21,25 +21,6 @@ use vigil_common::{Config, UsbConfig};
 enum SourceKind {
     Rtsp,
     Usb,
-}
-
-/// No raw frames for this long means the camera socket died while FFmpeg is
-/// still running. A missing go2rtc publisher is not a reason to kill this
-/// process: the RTSP output redials on its own, and killing it is what closes
-/// the rawvideo pipe with "Broken pipe".
-const STALL_MS: u64 = 20_000;
-
-fn mono_ms() -> u64 {
-    static BOOT: OnceLock<Instant> = OnceLock::new();
-    BOOT.get_or_init(Instant::now).elapsed().as_millis() as u64
-}
-
-/// Why the camera FFmpeg should be killed and started again.
-fn restart_reason(stale_ms: u64) -> Option<&'static str> {
-    if stale_ms > STALL_MS {
-        return Some("no frames");
-    }
-    None
 }
 
 pub async fn run_all_cameras(
@@ -154,22 +135,22 @@ async fn run_combined(
                     spawn_ffmpeg_stderr_logger(camera.clone(), stderr);
                 }
 
-                let clock = Arc::new(AtomicU64::new(mono_ms()));
                 let raw = read_raw_loop(
                     cfg.clone(),
                     ring.clone(),
                     camera.clone(),
                     stdout,
                     tx.clone(),
-                    clock.clone(),
                     statuses.clone(),
                     saw_frame.clone(),
                 );
                 let tracker =
                     record::segment_tracker_loop(cfg.clone(), db.clone(), camera.clone());
-                let recover = watch_stream(clock);
 
                 let child_pid = child.id();
+                // A gap in detect frames must not kill this process. Doing so
+                // is what cut the go2rtc publish: the camera socket was still
+                // filling while we restarted for "no frames".
                 tokio::select! {
                     r = raw => {
                         if let Err(e) = r {
@@ -183,11 +164,6 @@ async fn run_combined(
                     }
                     _ = tracker => {
                         warn!(camera = %camera, "segment tracker ended unexpectedly");
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                    }
-                    reason = recover => {
-                        warn!(camera = %camera, reason, "restarting camera stream");
                         let _ = child.kill().await;
                         let _ = child.wait().await;
                     }
@@ -482,10 +458,22 @@ async fn spawn_combined_ffmpeg(
         "-an".into(),
         "-vf".into(),
         vf,
+        "-c:v".into(),
+        "rawvideo".into(),
         "-pix_fmt".into(),
         "rgb24".into(),
+        // The detect pipe is 64KB and one frame is much larger. When the
+        // reader pauses, this write blocks the whole process: the camera
+        // socket fills and the go2rtc publish stops. Drop detect frames
+        // instead of stalling the live output.
         "-f".into(),
+        "fifo".into(),
+        "-fifo_format".into(),
         "rawvideo".into(),
+        "-queue_size".into(),
+        "4".into(),
+        "-drop_pkts_on_overflow".into(),
+        "1".into(),
         "pipe:1".into(),
     ]);
 
@@ -590,16 +578,6 @@ async fn spawn_combined_ffmpeg(
     Ok(child)
 }
 
-async fn watch_stream(clock: Arc<AtomicU64>) -> &'static str {
-    loop {
-        sleep(Duration::from_secs(5)).await;
-        let stale_ms = mono_ms().saturating_sub(clock.load(Ordering::Relaxed));
-        if let Some(reason) = restart_reason(stale_ms) {
-            return reason;
-        }
-    }
-}
-
 /// Host and port of an RTSP URL. Missing port means 554.
 fn rtsp_endpoint(url: &str) -> Option<(String, u16)> {
     let rest = url.split_once("://")?.1;
@@ -662,7 +640,6 @@ async fn read_raw_loop<R: AsyncReadExt + Unpin>(
     camera: String,
     reader: R,
     tx: mpsc::Sender<DetectJob>,
-    clock: Arc<AtomicU64>,
     statuses: CameraStatusMap,
     saw_frame: Arc<AtomicBool>,
 ) -> Result<()> {
@@ -674,8 +651,18 @@ async fn read_raw_loop<R: AsyncReadExt + Unpin>(
     let mut motion = crate::detect::MotionSampler::default();
     let jpeg_busy = Arc::new(AtomicBool::new(false));
     let mut last_jpeg = Instant::now() - Duration::from_secs(1);
+    // Drain ffmpeg before touching the file-backed ring. A slow shm write
+    // must not leave the raw pipe full, or the live publish stalls with it.
+    let mut frame = vec![0u8; frame_len];
 
     loop {
+        if let Err(e) = reader.read_exact(&mut frame).await {
+            return Err(e.into());
+        }
+        if !saw_frame.swap(true, Ordering::Relaxed) {
+            set_streaming(&statuses, &camera, true).await;
+        }
+
         let mut slot_w = match ring.begin_write(&camera, width, height, FORMAT_RGB8, frame_len) {
             Ok(w) => w,
             Err(e) => {
@@ -683,14 +670,7 @@ async fn read_raw_loop<R: AsyncReadExt + Unpin>(
                 continue;
             }
         };
-
-        if let Err(e) = reader.read_exact(slot_w.payload_mut()).await {
-            return Err(e.into());
-        }
-        clock.store(mono_ms(), Ordering::Relaxed);
-        if !saw_frame.swap(true, Ordering::Relaxed) {
-            set_streaming(&statuses, &camera, true).await;
-        }
+        slot_w.payload_mut().copy_from_slice(&frame);
 
         // JPEG is only the fallback preview. Encoding it inline stalled the raw pipe,
         // which stalled the go2rtc restream on the same FFmpeg process.
@@ -883,13 +863,6 @@ mod tests {
             args.last().map(String::as_str),
             Some("anullsrc=channel_layout=mono:sample_rate=8000")
         );
-    }
-
-    #[test]
-    fn a_quiet_stream_restarts_and_a_live_one_does_not() {
-        assert_eq!(restart_reason(0), None);
-        assert_eq!(restart_reason(STALL_MS), None);
-        assert_eq!(restart_reason(STALL_MS + 1), Some("no frames"));
     }
 
     #[test]

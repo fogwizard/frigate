@@ -36,7 +36,9 @@ infer:
   binary: vigil-infer
   queue_size: 32
   # Frame ring in mmap (multi-slot cache); IPC only sends slot+seq
-  shm_path: data/frames.shm
+  # tmpfs. The ring used to live on the data disk; once that disk was full,
+  # writing a frame stalled ingest and the go2rtc publish froze with it.
+  shm_path: /dev/shm/vigil-frames.shm
   shm_slots: 64
   shm_slot_bytes: 2764800
 

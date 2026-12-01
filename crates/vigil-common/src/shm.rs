@@ -245,8 +245,10 @@ impl FrameRing {
         let mmap = self.mmap.lock().map_err(|_| anyhow::anyhow!("shm lock"))?;
         let state = unsafe { &*(mmap.as_ptr().add(base + SM_STATE) as *const AtomicU32) };
         if ready {
+            // MAP_SHARED is already visible to vigil-infer. msync here writes
+            // the slot through to a disk file and held this lock long enough
+            // to stop every camera from reading ffmpeg.
             state.store(ST_READY, Ordering::Release);
-            let _ = mmap.flush_range(base, slot_stride(self.slot_capacity));
         } else {
             state.store(ST_EMPTY, Ordering::Release);
         }
