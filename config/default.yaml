@@ -124,7 +124,8 @@ go2rtc:
 
 stream:
   enabled: true
-  # 推流到服务器上的 go2rtc。8554 不通时整路 ffmpeg 会退出，页面就没有画面。
+  # 小程序打开画面时才向 go2rtc 推一路按手机尺寸缩小的流。没人看就停。
+  # 录像和检测不走这条，一直进行。
   restream: true
   # Must match go2rtc rtsp.listen + stream name (publisher)
   publish_url_template: "rtsp://rujibao.cn:8554/{camera}"

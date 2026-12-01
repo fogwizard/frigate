@@ -21,6 +21,16 @@ use tokio::sync::Mutex;
 static HLS_MEDIA_URLS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+pub(crate) async fn forget_hls(camera: &str) {
+    HLS_MEDIA_URLS.lock().await.remove(camera);
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct PlayQuery {
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
 pub async fn login(
     State(st): State<Arc<AppState>>,
     Json(body): Json<LoginBody>,
@@ -266,6 +276,7 @@ pub async fn streams_play(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(camera): Path<String>,
+    Query(q): Query<PlayQuery>,
 ) -> Result<Json<Value>, AppError> {
     let session = session_from_headers(&st, &headers)?;
     if !st.cfg.cameras.contains_key(&camera) {
@@ -283,6 +294,28 @@ pub async fn streams_play(
     }
     if !st.cfg.stream.enabled {
         return Err(AppError::unavailable("stream sharing disabled"));
+    }
+    let source = st
+        .cfg
+        .cameras
+        .get(&camera)
+        .and_then(|cam| cam.input_for_role("record"))
+        .map(|input| input.path.clone())
+        .unwrap_or_default();
+    let (width, height) = crate::publish::phone_frame(q.width.unwrap_or(0), q.height.unwrap_or(0));
+    match crate::publish::ensure(&st.cfg, &camera, &source, width, height).await {
+        Ok(restarted) => {
+            if restarted {
+                forget_hls(&camera).await;
+            }
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if !msg.contains("://") {
+                tracing::warn!(camera = %camera, error = %msg, "phone publish");
+            }
+            return Err(AppError::unavailable("phone publish failed"));
+        }
     }
     let play = stream_sign::issue_play_url(&st.cfg.stream, &camera, Utc::now());
     // Pin one go2rtc HLS media playlist per camera and hand the phone that

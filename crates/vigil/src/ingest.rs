@@ -189,7 +189,9 @@ fn restream_enabled(cfg: &Config, kind: &SourceKind) -> bool {
     match kind {
         // USB restream is opt-in: a missing go2rtc kills the whole process.
         SourceKind::Usb => cfg.usb.restream,
-        SourceKind::Rtsp => cfg.stream.restream,
+        // RTSP cameras record and detect here. The phone picture is a second
+        // ffmpeg, started only while the miniprogram is watching.
+        SourceKind::Rtsp => false,
     }
 }
 
@@ -204,10 +206,7 @@ fn detect_vf(cfg: &Config) -> String {
 
 /// Dahua IPC/NVR RTSP. The path stays one argv so `channel` and `subtype` are not split on `&`.
 ///
-/// `subtype=0` is the main stream (often H.265). `subtype=1` is the sub stream, usually H.264,
-/// which `-c copy` can publish to go2rtc for the mini-program.
-
-
+/// `subtype=0` is the main stream. `subtype=1` is the sub stream.
 fn mfx_runtime_dir() -> Option<std::path::PathBuf> {
     if std::path::Path::new("/usr/lib/x86_64-linux-gnu/libmfx-gen.so.1.2").exists() {
         return None;

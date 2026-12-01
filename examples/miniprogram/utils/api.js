@@ -170,8 +170,14 @@ function boardingOrder(orderId) {
   return boardingRequest(`/orders/${encodeURIComponent(orderId)}`, { operation: "order" });
 }
 
-function playUrl(camera) {
-  return request(`/api/streams/${encodeURIComponent(camera)}/play`, { operation: "play" });
+function playUrl(camera, size) {
+  const params = [];
+  if (size && size.width >= 160 && size.height >= 90) {
+    params.push(`width=${encodeURIComponent(size.width)}`);
+    params.push(`height=${encodeURIComponent(size.height)}`);
+  }
+  const query = params.length ? `?${params.join("&")}` : "";
+  return request(`/api/streams/${encodeURIComponent(camera)}/play${query}`, { operation: "play" });
 }
 
 function deviceAction(camera, path, label, operation) {

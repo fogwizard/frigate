@@ -128,8 +128,8 @@ Page({
     // Clearing src can fire a spurious binderror on the old player node.
     this.ignoringPlayerError = true;
     this.setData({ loading: true, error: "", flvUrl: "", playing: false });
-    return api
-      .playUrl(camera)
+    return this.measurePlayer()
+      .then((size) => api.playUrl(camera, size))
       .then((data) => {
         if (this.unloaded || this.playRequest !== playRequest) return;
         this.ignoringPlayerError = false;
@@ -147,6 +147,38 @@ Page({
         if (e.statusCode === 401 || e.statusCode === 403) this.clearAccess();
         this.setData({ error: String(e.message || e), loading: false });
       });
+  },
+
+  measurePlayer() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (size) => {
+        if (settled) return;
+        settled = true;
+        resolve(size);
+      };
+      setTimeout(() => finish(null), 400);
+      try {
+        wx.createSelectorQuery()
+          .in(this)
+          .select(".video-frame")
+          .boundingClientRect((rect) => {
+            if (!rect || !rect.width || !rect.height) {
+              finish(null);
+              return;
+            }
+            const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
+            const dpr = info.pixelRatio || 2;
+            finish({
+              width: Math.round(rect.width * dpr),
+              height: Math.round(rect.height * dpr),
+            });
+          })
+          .exec();
+      } catch (e) {
+        finish(null);
+      }
+    });
   },
 
   stopVideoWait() {

@@ -11,6 +11,7 @@ mod ingest;
 mod mp_api;
 mod mp_db;
 mod proc_guard;
+mod publish;
 mod record;
 mod stream_sign;
 
