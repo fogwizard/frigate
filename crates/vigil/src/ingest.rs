@@ -23,8 +23,10 @@ enum SourceKind {
     Usb,
 }
 
-/// No raw frames, or a restream with nobody publishing, for this long means the
-/// camera socket died (sleep, Wi-Fi drop) while FFmpeg is still running.
+/// No raw frames for this long means the camera socket died while FFmpeg is
+/// still running. A missing go2rtc publisher is not a reason to kill this
+/// process: the RTSP output redials on its own, and killing it is what closes
+/// the rawvideo pipe with "Broken pipe".
 const STALL_MS: u64 = 20_000;
 
 fn mono_ms() -> u64 {
@@ -33,13 +35,9 @@ fn mono_ms() -> u64 {
 }
 
 /// Why the camera FFmpeg should be killed and started again.
-/// `publisher_missing_ms` is set only when go2rtc answered and this camera has no producer.
-fn restart_reason(stale_ms: u64, publisher_missing_ms: Option<u64>) -> Option<&'static str> {
+fn restart_reason(stale_ms: u64) -> Option<&'static str> {
     if stale_ms > STALL_MS {
         return Some("no frames");
-    }
-    if publisher_missing_ms.is_some_and(|ms| ms > STALL_MS) {
-        return Some("go2rtc publisher missing");
     }
     None
 }
@@ -169,12 +167,7 @@ async fn run_combined(
                 );
                 let tracker =
                     record::segment_tracker_loop(cfg.clone(), db.clone(), camera.clone());
-                let recover = watch_stream(
-                    clock,
-                    camera.clone(),
-                    do_restream,
-                    cfg.go2rtc.api.clone(),
-                );
+                let recover = watch_stream(clock);
 
                 let child_pid = child.id();
                 tokio::select! {
@@ -545,8 +538,11 @@ async fn spawn_combined_ffmpeg(
             "1".into(),
             "-recovery_wait_time".into(),
             "2".into(),
+            // Copied H.264 often has no keyframe flag on the packet that
+            // arrives after go2rtc hangs up. Waiting for one leaves the
+            // publish socket in CLOSE-WAIT until this whole process is killed.
             "-restart_with_keyframe".into(),
-            "1".into(),
+            "0".into(),
             publish,
         ]);
     }
@@ -576,52 +572,14 @@ async fn spawn_combined_ffmpeg(
     Ok(child)
 }
 
-async fn watch_stream(
-    clock: Arc<AtomicU64>,
-    camera: String,
-    restream: bool,
-    go2rtc_api: String,
-) -> &'static str {
-    let mut missing_since: Option<Instant> = None;
+async fn watch_stream(clock: Arc<AtomicU64>) -> &'static str {
     loop {
         sleep(Duration::from_secs(5)).await;
         let stale_ms = mono_ms().saturating_sub(clock.load(Ordering::Relaxed));
-        let publisher_missing_ms = if !restream {
-            None
-        } else {
-            match publisher_alive(&go2rtc_api, &camera).await {
-                Some(true) => {
-                    missing_since = None;
-                    None
-                }
-                Some(false) => {
-                    let since = missing_since.get_or_insert_with(Instant::now);
-                    Some(since.elapsed().as_millis() as u64)
-                }
-                None => {
-                    missing_since = None;
-                    None
-                }
-            }
-        };
-        if let Some(reason) = restart_reason(stale_ms, publisher_missing_ms) {
+        if let Some(reason) = restart_reason(stale_ms) {
             return reason;
         }
     }
-}
-
-/// `Some` when go2rtc answered. `None` when it is down; the go2rtc supervisor restarts that process.
-async fn publisher_alive(api: &str, camera: &str) -> Option<bool> {
-    let base = api.trim().trim_end_matches('/');
-    let base = base.strip_prefix("http://").unwrap_or(base);
-    let base = base.strip_prefix("https://").unwrap_or(base);
-    let url = format!("http://{base}/api/streams");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(2))
-        .build()
-        .ok()?;
-    let body: serde_json::Value = client.get(url).send().await.ok()?.json().await.ok()?;
-    Some(publishers_present(&body, camera))
 }
 
 /// Host and port of an RTSP URL. Missing port means 554.
@@ -672,6 +630,7 @@ async fn set_streaming(statuses: &CameraStatusMap, camera: &str, up: bool) {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn publishers_present(body: &serde_json::Value, camera: &str) -> bool {
     body.get(camera)
         .and_then(|cam| cam.get("producers"))
@@ -912,14 +871,9 @@ mod tests {
 
     #[test]
     fn a_quiet_stream_restarts_and_a_live_one_does_not() {
-        assert_eq!(restart_reason(0, None), None);
-        assert_eq!(restart_reason(STALL_MS, None), None);
-        assert_eq!(restart_reason(STALL_MS + 1, None), Some("no frames"));
-        assert_eq!(restart_reason(1_000, Some(STALL_MS)), None);
-        assert_eq!(
-            restart_reason(1_000, Some(STALL_MS + 1)),
-            Some("go2rtc publisher missing")
-        );
+        assert_eq!(restart_reason(0), None);
+        assert_eq!(restart_reason(STALL_MS), None);
+        assert_eq!(restart_reason(STALL_MS + 1), Some("no frames"));
     }
 
     #[test]
