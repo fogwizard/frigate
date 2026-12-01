@@ -287,13 +287,12 @@ fn push_usb_encoder(args: &mut Vec<String>, qsv: bool, low_delay: bool) {
     }
 }
 
-/// Silent AAC for the go2rtc publish. `wallclock` must match the video input:
-/// RTSP cameras stamp wall-clock PTS, USB cameras start at zero.
-fn push_silent_audio_input(args: &mut Vec<String>, wallclock: bool) {
-    if wallclock {
-        args.extend(["-use_wallclock_as_timestamps".into(), "1".into()]);
-    }
+/// Silent AAC for the go2rtc publish. PTS starts at 0 and advances in real time.
+/// A wall-clock stamp makes `-re` wait for that absolute PTS and the track stops.
+fn push_silent_audio_input(args: &mut Vec<String>) {
     args.extend([
+        "-thread_queue_size".into(),
+        "64".into(),
         "-re".into(),
         "-f".into(),
         "lavfi".into(),
@@ -449,11 +448,11 @@ async fn spawn_combined_ffmpeg(
     // WeChat live-player rejects a video-only FLV. This silent track is only
     // published to go2rtc; recordings and detection stay video-only.
     if do_restream {
-        // Camera video uses wall-clock PTS. anullsrc starts at 0 and, without
-        // -re, emits as fast as the encoder runs. The RTSP interleaver then
-        // blocks every output, go2rtc closes the socket, and the next AAC
-        // write is "Broken pipe" on aost#2:1/aac.
-        push_silent_audio_input(&mut args, !usb_mode);
+        // anullsrc without -re emits as fast as the encoder runs and blocks
+        // every output. Wall-clock PTS plus -re is worse: -re sleeps on the
+        // packet PTS, so a handful of AAC frames go out and then audio stops.
+        // go2rtc still advertises that track, and ffplay / FLV wait forever.
+        push_silent_audio_input(&mut args);
     }
 
     // Output 0: recording — copy for RTSP; re-encode for USB.
@@ -498,7 +497,14 @@ async fn spawn_combined_ffmpeg(
         if usb_mode {
             push_usb_encoder(&mut args, qsv, true);
         } else {
-            args.extend(["-c:v".into(), "copy".into()]);
+            args.extend([
+                "-c:v".into(),
+                "copy".into(),
+                // Camera packets use wall-clock PTS. Shift this output back to
+                // zero so it lines up with the silent track, which starts at 0.
+                "-bsf:v".into(),
+                "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS".into(),
+            ]);
         }
         args.extend([
             "-map".into(),
@@ -517,9 +523,10 @@ async fn spawn_combined_ffmpeg(
             "0".into(),
             "-muxpreload".into(),
             "0".into(),
-            // Do not hold the camera pipe while waiting to interleave audio.
+            // Keep audio and video within 0.5s. The default 10s stall blocks
+            // the raw frame pipe; 0 lets video run away from the silent track.
             "-max_interleave_delta".into(),
-            "0".into(),
+            "500000".into(),
             // A dead go2rtc socket used to block this process and force a full
             // restart. The fifo thread drops overflow and dials RTSP again.
             "-f".into(),
@@ -854,19 +861,17 @@ mod tests {
     }
 
     #[test]
-    fn silent_audio_is_realtime_and_matches_rtsp_clock() {
-        let mut rtsp = Vec::new();
-        push_silent_audio_input(&mut rtsp, true);
-        assert!(rtsp.windows(2).any(|w| w == ["-use_wallclock_as_timestamps", "1"]));
-        let re = rtsp.iter().position(|a| a == "-re").unwrap();
-        let input = rtsp.iter().position(|a| a == "-i").unwrap();
+    fn silent_audio_is_realtime_from_zero() {
+        let mut args = Vec::new();
+        push_silent_audio_input(&mut args);
+        assert!(!args.iter().any(|a| a == "-use_wallclock_as_timestamps"));
+        let re = args.iter().position(|a| a == "-re").unwrap();
+        let input = args.iter().position(|a| a == "-i").unwrap();
         assert!(re < input);
-        assert_eq!(rtsp.last().map(String::as_str), Some("anullsrc=channel_layout=mono:sample_rate=8000"));
-
-        let mut usb = Vec::new();
-        push_silent_audio_input(&mut usb, false);
-        assert!(!usb.iter().any(|a| a == "-use_wallclock_as_timestamps"));
-        assert!(usb.iter().any(|a| a == "-re"));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("anullsrc=channel_layout=mono:sample_rate=8000")
+        );
     }
 
     #[test]
