@@ -439,6 +439,10 @@ async fn spawn_combined_ffmpeg(
         args.extend(["-c".into(), "copy".into()]);
     }
     args.extend([
+        // The silent AAC input never ends. Without this, a camera that
+        // closes its RTSP socket leaves ffmpeg running and go2rtc keeps a
+        // publisher with no pictures.
+        "-shortest".into(),
         "-f".into(),
         "segment".into(),
         "-segment_time".into(),
@@ -474,6 +478,7 @@ async fn spawn_combined_ffmpeg(
         "4".into(),
         "-drop_pkts_on_overflow".into(),
         "1".into(),
+        "-shortest".into(),
         "pipe:1".into(),
     ]);
 
@@ -549,6 +554,7 @@ async fn spawn_combined_ffmpeg(
             // publish socket in CLOSE-WAIT until this whole process is killed.
             "-restart_with_keyframe".into(),
             "0".into(),
+            "-shortest".into(),
             publish,
         ]);
     }
