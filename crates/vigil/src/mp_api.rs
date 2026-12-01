@@ -870,8 +870,8 @@ mod tests {
     #[test]
     fn wechat_play_url_is_the_public_caddy_playlist() {
         assert_eq!(
-            super::wechat_play_url("http://122.51.106.239", "cam1").as_deref(),
-            Some("http://122.51.106.239/cam1.m3u8")
+            super::wechat_play_url("http://rujibao.cn", "cam1").as_deref(),
+            Some("http://rujibao.cn/cam1.m3u8")
         );
         assert_eq!(
             super::wechat_play_url("https://rujibao.cn/", "cam1").as_deref(),
@@ -892,8 +892,8 @@ mod tests {
     #[test]
     fn play_url_uses_the_go2rtc_api() {
         assert_eq!(
-            super::go2rtc_flv_url("122.51.106.239:1984", "cam1").as_deref(),
-            Some("http://122.51.106.239:1984/api/stream.flv?src=cam1")
+            super::go2rtc_flv_url("rujibao.cn:1984", "cam1").as_deref(),
+            Some("http://rujibao.cn:1984/api/stream.flv?src=cam1")
         );
         assert_eq!(
             super::go2rtc_flv_url("https://stream.example.com/", "cam1").as_deref(),
@@ -908,10 +908,10 @@ mod tests {
         let got = super::rewrite_hls_media(raw, "http://192.168.1.13:8970/hls");
         assert!(got.contains("http://192.168.1.13:8970/hls/segment.ts?id=abc&n=0\n"));
         assert!(got.contains("#EXTINF:0.500,"));
-        let absolute = "#EXTM3U\nhttp://122.51.106.239:1984/api/hls/segment.ts?id=abc&n=1\n";
+        let absolute = "#EXTM3U\nhttp://rujibao.cn:1984/api/hls/segment.ts?id=abc&n=1\n";
         let rewritten = super::rewrite_hls_media(absolute, "http://192.168.1.13:8970/hls");
         assert!(rewritten.contains("http://192.168.1.13:8970/hls/segment.ts?id=abc&n=1\n"));
-        assert!(!rewritten.contains("122.51.106.239"));
+        assert!(!rewritten.contains("rujibao.cn"));
     }
 
     #[test]

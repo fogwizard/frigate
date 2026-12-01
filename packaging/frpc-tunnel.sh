@@ -10,7 +10,7 @@ ssh -N \
   -o ServerAliveCountMax=3 \
   -o BatchMode=yes \
   -L 127.0.0.1:17000:127.0.0.1:7000 \
-  ubuntu@122.51.106.239 &
+  ubuntu@rujibao.cn &
 tunnel=$!
 cleanup() { kill "$tunnel" 2>/dev/null || true; }
 trap cleanup EXIT

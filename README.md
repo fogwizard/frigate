@@ -28,7 +28,7 @@ cargo build --release
 
 小程序不在局域网时到不了 Mac 的 `192.168.1.13:8970`。登录、寄养记录、播放地址、喂食和喂水改走公网；录像、网页和文件仍只留在这台 Mac 上。
 
-`config/default.yaml` 的 `stream.public_base` 与 `examples/miniprogram/app.js` 的 `apiBase` 必须是同一个地址，应用侧暂时仍是 `http://122.51.106.239`。Caddy 已加载 TrustAsia 证书（`/etc/caddy/certs`），本机 `https://rujibao.cn` 正常；公网访问该 Host 若被跳到 DNSPod `webblock`，是腾讯云未备案拦截，备案通过后再把 `public_base` / `apiBase` 改成 `https://rujibao.cn`。
+`config/default.yaml` 的 `stream.public_base` 与 `examples/miniprogram/app.js` 的 `apiBase` 必须是同一个地址，应用侧暂时仍是 `http://rujibao.cn`。Caddy 已加载 TrustAsia 证书（`/etc/caddy/certs`），本机 `https://rujibao.cn` 正常；公网访问该 Host 若被跳到 DNSPod `webblock`，是腾讯云未备案拦截，备案通过后再把 `public_base` / `apiBase` 改成 `https://rujibao.cn`。
 
 公网机器上的 Caddy 听 80 端口，按路径分流：
 
@@ -48,9 +48,9 @@ cargo build --release
 ```bash
 pgrep -lf 'frpc|ssh -N'
 tail -n 20 data/frpc.log
-curl -sS -D - -o /dev/null -X POST http://122.51.106.239/api/miniprogram/login \
+curl -sS -D - -o /dev/null -X POST http://rujibao.cn/api/miniprogram/login \
   -H 'content-type: application/json' -d '{}'
-curl -sS -o /dev/null -w '%{http_code}\n' http://122.51.106.239/api/recordings
+curl -sS -o /dev/null -w '%{http_code}\n' http://rujibao.cn/api/recordings
 ```
 
 登录接口应回到 Vigil（缺 `code` 时是 422）。`/api/recordings` 应是 404，且不会进入隧道。frpc 日志里有 `start proxy success` 才说明隧道已建立。登录一直 `502`、且 `data/frpc.log` 出现 `dial tcp 127.0.0.1:17000: connect: connection refused`，说明 SSH 本地转发没起来：`pgrep -lf 'ssh -N'` 应有进程，`nc -z 127.0.0.1 17000` 应成功；没有就 `launchctl kickstart -k gui/$(id -u)/cn.rujibao.frpc`。小程序改过 `apiBase` 后要重新编译；页面停在「未登录」且服务器没有新的登录请求，说明点击没有离开手机。
@@ -84,7 +84,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://122.51.106.239/api/recordings
 
 1. **`<video>` + 公网 master `/{camera}.m3u8`**：能拉到流，但 go2rtc 每次 master 都新开 HLS 会话，只卡在前一两秒，小程序 20 秒 `video.timed_out`。
 2. **`<live-player>` + `/{camera}.flv`**：开发者工具官方不支持；真机 ExoPlayer 会带 `Range: bytes=0-1023` 探测，go2rtc 直播 FLV 无视 Range 从头重推，连接被掐。堆栈若还停在旧的 `live.js:227`，说明微信里仍是旧包，必须重新编译。
-3. **现行（`0.1.46`）**：`<video>`；`play` 返回钉住的 `http://122.51.106.239/hls/playlist.m3u8?id=…`（Vigil 按镜头缓存 go2rtc 会话）；Caddy 对 FLV 和 `/hls/*` 去掉 `Range`。不要再让手机去打 master `/{camera}.m3u8`。
+3. **现行（`0.1.46`）**：`<video>`；`play` 返回钉住的 `http://rujibao.cn/hls/playlist.m3u8?id=…`（Vigil 按镜头缓存 go2rtc 会话）；Caddy 对 FLV 和 `/hls/*` 去掉 `Range`。不要再让手机去打 master `/{camera}.m3u8`。
 
 对照日志：
 

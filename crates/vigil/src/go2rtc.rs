@@ -222,10 +222,10 @@ mod tests {
 
     #[test]
     fn api_url_is_absolute() {
-        assert_eq!(api_url("122.51.106.239:1984"), "http://122.51.106.239:1984");
+        assert_eq!(api_url("rujibao.cn:1984"), "http://rujibao.cn:1984");
         assert_eq!(
-            api_url("http://122.51.106.239:1984/"),
-            "http://122.51.106.239:1984"
+            api_url("http://rujibao.cn:1984/"),
+            "http://rujibao.cn:1984"
         );
         assert_eq!(
             api_url("https://go2rtc.example:1984"),
