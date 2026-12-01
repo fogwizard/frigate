@@ -62,36 +62,36 @@ usb:
 # 大华 IPC / NVR。channel 从 1 开始；subtype=0 主码流（常见 H.265），subtype=1 子码流（常见 H.264）。
 # 本进程一路 FFmpeg 同时录像、检测、推 go2rtc，请用 H.264 的子码流，微信 live-player 才能 -c copy 播放。
 # 密码里的 @ : # & 空格要百分号编码。整段 URL 会作为单个参数传给 FFmpeg，& 不会被拆开。
-# 四台独立 IPC，每台 channel=1。subtype=1 为子码流。
-# 示例：rtsp://admin:密码@192.168.1.5:554/cam/realmonitor?channel=1&subtype=1
+# 四台独立 IPC，每台 channel=1。subtype=0 为主码流。
+# 示例：rtsp://admin:密码@192.168.1.5:554/cam/realmonitor?channel=1&subtype=0
 cameras:
   cam1:
     feed_slave: 1
     feed_time: 30          # 秒。0 表示这路不喂食
     ffmpeg:
       inputs:
-        - path: rtsp://admin:jwf6061120@192.168.1.20:554/cam/realmonitor?channel=1&subtype=1
+        - path: rtsp://admin:jwf6061120@192.168.1.20:554/cam/realmonitor?channel=1&subtype=0
           roles: [record, detect]
   cam2:
     feed_slave: 2
     feed_time: 30
     ffmpeg:
       inputs:
-        - path: rtsp://admin:jwf6061120@192.168.1.5:554/cam/realmonitor?channel=1&subtype=1
+        - path: rtsp://admin:jwf6061120@192.168.1.5:554/cam/realmonitor?channel=1&subtype=0
           roles: [record, detect]
   cam3:
     feed_slave: 3
     feed_time: 30
     ffmpeg:
       inputs:
-        - path: rtsp://admin:jwf6061120@192.168.1.7:554/cam/realmonitor?channel=1&subtype=1
+        - path: rtsp://admin:jwf6061120@192.168.1.7:554/cam/realmonitor?channel=1&subtype=0
           roles: [record, detect]
   cam4:
     feed_slave: 4
     feed_time: 30
     ffmpeg:
       inputs:
-        - path: rtsp://admin:jwf6061120@192.168.1.9:554/cam/realmonitor?channel=1&subtype=1
+        - path: rtsp://admin:jwf6061120@192.168.1.9:554/cam/realmonitor?channel=1&subtype=0
           roles: [record, detect]
 
 record:
