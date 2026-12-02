@@ -10,8 +10,13 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     models = root / "models"
     models.mkdir(exist_ok=True)
+    pt = root / "yolo11n.pt"
+    if not pt.is_file():
+        pt = models / "yolo11n.pt"
+    if not pt.is_file():
+        raise SystemExit("yolo11n.pt not found in the project root or models/")
 
-    m = YOLO("yolo11n.pt")
+    m = YOLO(str(pt))
     out = m.export(format="onnx", dynamic=False, simplify=True, opset=12)
     src = Path(out)
     dst = models / "yolo11n.onnx"

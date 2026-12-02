@@ -24,7 +24,21 @@ impl InferEngine {
         labels: Vec<String>,
         threshold: f32,
     ) -> Result<Self> {
-        let model_path = resolve_model_path(model);
+        let mut model_path = resolve_model_path(model);
+        if !model_path.exists() {
+            if let Some(pt) = find_weights_pt() {
+                tracing::info!(
+                    pt = %pt.display(),
+                    onnx = %model_path.display(),
+                    "YOLO weights found; preparing the ONNX runtime file"
+                );
+                if let Err(e) = prepare_onnx_from_pt(&pt, &model_path) {
+                    tracing::warn!(error = %e, "could not prepare ONNX from yolo11n.pt — stub mode");
+                    return Ok(Self::stub(labels, threshold));
+                }
+                model_path = resolve_model_path(model);
+            }
+        }
         let path_str = model_path.to_string_lossy().to_string();
 
         if !model_path.exists() {
@@ -169,7 +183,12 @@ fn resolve_model_path(model: &str) -> PathBuf {
         return p.with_extension("onnx");
     }
     if !p.exists() {
-        for name in ["models/yolo11n.onnx", "models/yolov8n.onnx", "models/yolov8m.onnx"] {
+        for name in [
+            "models/yolo11n.onnx",
+            "models/yolov8n.onnx",
+            "models/yolov8m.onnx",
+            "yolo11n.onnx",
+        ] {
             let c = PathBuf::from(name);
             if c.exists() {
                 return c;
@@ -177,6 +196,38 @@ fn resolve_model_path(model: &str) -> PathBuf {
         }
     }
     p
+}
+
+fn find_weights_pt() -> Option<PathBuf> {
+    for name in ["yolo11n.pt", "models/yolo11n.pt"] {
+        let path = PathBuf::from(name);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The runtime loads ONNX. Prefer a local export of the project weights, then the
+/// official YOLO11n ONNX that matches the checked-in `yolo11n.pt`.
+fn prepare_onnx_from_pt(pt: &Path, dest: &Path) -> Result<()> {
+    if dest.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let script = Path::new("scripts/export_model.py");
+    if script.is_file() {
+        match std::process::Command::new("python3").arg(script).status() {
+            Ok(status) if status.success() && dest.exists() => return Ok(()),
+            Ok(status) => tracing::info!(?status, "python export did not write the ONNX"),
+            Err(e) => tracing::info!(error = %e, "python export could not start"),
+        }
+    }
+    let _ = pt;
+    const URL: &str = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo11n.onnx";
+    download_file(URL, dest)
 }
 
 fn build_session(path: &Path, preferred: &str) -> Result<(Session, String)> {
@@ -271,33 +322,58 @@ fn download_demo_model(dest: &Path) -> Result<()> {
     }
     const URL: &str = "https://cdn.pyke.io/0/pyke:ort-rs/example-models@0.0.0/yolov8m.onnx";
     tracing::info!(%URL, dest = %dest.display(), "downloading demo YOLO ONNX");
+    download_file(URL, dest)
+}
+
+fn download_file(url: &str, dest: &Path) -> Result<()> {
+    let mut urls = vec![url.to_string()];
+    if let Some(rest) = url.strip_prefix("https://github.com/") {
+        // GitHub releases time out from this network. The mirror serves the same file.
+        urls.push(format!("https://ghfast.top/https://github.com/{rest}"));
+    }
+    for candidate in &urls {
+        tracing::info!(url = %candidate, dest = %dest.display(), "downloading ONNX");
+        if curl_to(candidate, dest) && onnx_ready(dest) {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(dest);
+    }
+    anyhow::bail!("download failed")
+}
+
+fn curl_to(url: &str, dest: &Path) -> bool {
     #[cfg(windows)]
     {
-        let status = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Invoke-WebRequest -Uri '{}' -OutFile '{}'",
-                    URL,
-                    dest.to_string_lossy().replace('\'', "''")
-                ),
-            ])
+        let script = format!(
+            "Invoke-WebRequest -Uri '{}' -OutFile '{}'",
+            url.replace('\'', "''"),
+            dest.to_string_lossy().replace('\'', "''")
+        );
+        return std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
             .status()
-            .context("powershell download")?;
-        if !status.success() || !dest.exists() {
-            anyhow::bail!("download failed");
-        }
+            .map(|status| status.success())
+            .unwrap_or(false);
     }
     #[cfg(not(windows))]
     {
-        let status = std::process::Command::new("curl")
-            .args(["-fsSL", URL, "-o", &dest.to_string_lossy()])
+        std::process::Command::new("curl")
+            .args([
+                "-fsSL",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "180",
+                url,
+                "-o",
+                &dest.to_string_lossy(),
+            ])
             .status()
-            .context("curl download")?;
-        if !status.success() || !dest.exists() {
-            anyhow::bail!("download failed");
-        }
+            .map(|status| status.success())
+            .unwrap_or(false)
     }
-    Ok(())
+}
+
+fn onnx_ready(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() > 1_000_000)
 }
