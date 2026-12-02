@@ -173,6 +173,18 @@ impl InferClient {
         if let Ok(cwd) = std::env::current_dir() {
             cmd.current_dir(cwd);
         }
+        if let Some(dir) = openvino_lib_dir() {
+            let mut path = dir.as_os_str().to_os_string();
+            if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+                path.push(":");
+                path.push(existing);
+            }
+            cmd.env("LD_LIBRARY_PATH", path);
+            let vendors = dir.join("vendors");
+            if vendors.join("intel.icd").is_file() {
+                cmd.env("OCL_ICD_VENDORS", vendors);
+            }
+        }
         cmd.args([
             "--endpoint",
             endpoint,
@@ -285,6 +297,19 @@ impl InferClient {
             sleep(Duration::from_secs(3)).await;
         }
     }
+}
+
+fn openvino_lib_dir() -> Option<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = std::env::var_os("OPENVINO_LIBS") {
+        dirs.push(std::path::PathBuf::from(dir));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/lib/openvino"));
+    }
+    dirs.push(std::path::PathBuf::from("third_party/openvino"));
+    dirs.into_iter()
+        .find(|dir| dir.join("libopenvino.so.2641").is_file())
 }
 
 fn resolve_sidecar_bin(name: &str) -> String {

@@ -17,6 +17,8 @@ detect:
 openvino:
   # macOS: CoreML on the Apple Neural Engine. Linux x86_64 (Intel N100): OpenVINO on the iGPU.
   # GPU, AUTO, COREML, ANE and NPU all select that platform accelerator. CPU stays on the ORT CPU provider.
+  # N100 的 OpenVINO 运行库放在 ~/.local/lib/openvino（libopenvino.so.2641）。
+  # 同目录的 libigdrcl.so 和 vendors/intel.icd 是核显 OpenCL 驱动。缺了它们时 GPU 不可用，推理退回 CPU。
   device: GPU
   # 运行时读 ONNX。根目录的 yolo11n.pt 会在启动时导出或补齐到这个路径。
   model: models/yolo11n.onnx

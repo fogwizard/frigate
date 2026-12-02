@@ -42,6 +42,39 @@ struct App {
     ring: FrameRing,
 }
 
+fn openvino_lib_dir() -> Option<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = std::env::var_os("OPENVINO_LIBS") {
+        dirs.push(std::path::PathBuf::from(dir));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/lib/openvino"));
+    }
+    dirs.push(std::path::PathBuf::from("third_party/openvino"));
+    dirs.into_iter()
+        .find(|dir| dir.join("libopenvino.so.2641").is_file())
+}
+
+/// The ONNX Runtime OpenVINO provider is linked to `libopenvino.so.2641`.
+/// That runtime is not on the system path; point the loader at the local copy
+/// before the provider is opened, or the session stays on CPU.
+fn prepare_openvino_libs() {
+    let Some(dir) = openvino_lib_dir() else {
+        return;
+    };
+    let mut path = dir.as_os_str().to_os_string();
+    if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+        path.push(":");
+        path.push(existing);
+    }
+    std::env::set_var("LD_LIBRARY_PATH", &path);
+    let vendors = dir.join("vendors");
+    if vendors.join("intel.icd").is_file() {
+        std::env::set_var("OCL_ICD_VENDORS", &vendors);
+    }
+    tracing::info!(dir = %dir.display(), "OpenVINO GPU libraries");
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -50,6 +83,7 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    prepare_openvino_libs();
 
     let args = Args::parse();
     let labels: Vec<String> = args
