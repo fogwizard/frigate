@@ -108,8 +108,8 @@ record:
   max_gb: 396
   segment_secs: 60
 
-# 每隔 every_days 天，vigil 进程自己把 data/recordings/camX/YYYY-MM-DD 写成 tar.gz 放到 NAS。
-# 不调用 tar，也不跑外部脚本。写入完成前文件名带 .partial，完成后才改成正式名字。
+# 每隔 every_days 天，vigil 进程在独立线程里把 data/recordings/camX/YYYY-MM-DD 写成 zip 放到 NAS。
+# 使用内置 zip 库，不调用外部命令。写入完成前文件名带 .partial，完成后才改成 .zip。
 # 当天还在录像的目录不打包。压缩成功后，在该日期目录写下 README：2026年x点x分，已备份。
 # 已有这份 README 的目录不再重复打包。本地录像保留。
 # nas_dir 要指向已挂载、当前用户可写的 NAS 目录。目录不存在或不可写时本轮跳过。

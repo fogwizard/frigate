@@ -2,14 +2,15 @@
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Utc};
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use tar::Builder;
 use tracing::{info, warn};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 use vigil_common::Config;
 
 const README_NAME: &str = "README";
@@ -27,17 +28,79 @@ struct BackupState {
     last_run: DateTime<Utc>,
 }
 
-pub async fn run(cfg: Arc<Config>) {
-    let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
-    loop {
-        tick.tick().await;
-        let cfg = cfg.clone();
-        let result = tokio::task::spawn_blocking(move || run_once(&cfg)).await;
-        match result {
-            Ok(Err(e)) => warn!(error = %e, "nas backup"),
-            Err(e) => warn!(error = %e, "nas backup task"),
-            Ok(Ok(())) => {}
-        }
+struct BackupLive {
+    enabled: AtomicBool,
+    running: AtomicBool,
+    next_unix: AtomicU64,
+}
+
+static LIVE: BackupLive = BackupLive {
+    enabled: AtomicBool::new(false),
+    running: AtomicBool::new(false),
+    next_unix: AtomicU64::new(0),
+};
+
+pub struct BackupUi {
+    pub enabled: bool,
+    pub running: bool,
+    pub in_secs: u64,
+}
+
+pub fn ui_status(now: DateTime<Utc>) -> BackupUi {
+    let enabled = LIVE.enabled.load(Ordering::Relaxed);
+    let running = LIVE.running.load(Ordering::Relaxed);
+    if !enabled || running {
+        return BackupUi {
+            enabled,
+            running,
+            in_secs: 0,
+        };
+    }
+    let next = LIVE.next_unix.load(Ordering::Relaxed);
+    let now_unix = now.timestamp().max(0) as u64;
+    BackupUi {
+        enabled,
+        running: false,
+        in_secs: next.saturating_sub(now_unix),
+    }
+}
+
+/// Own OS thread, outside the async runtime and the shared blocking pool.
+/// CPU and disk priority stay below recording, detection, and the API.
+pub fn spawn(cfg: Arc<Config>) {
+    if let Err(err) = std::thread::Builder::new()
+        .name("vigil-backup".into())
+        .spawn(move || {
+            lower_priority();
+            publish_schedule(&cfg, Utc::now());
+            info!("nas backup thread started");
+            loop {
+                if let Err(e) = run_once(&cfg) {
+                    warn!(error = %e, "nas backup");
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        })
+    {
+        warn!(error = %err, "nas backup thread did not start");
+    }
+}
+
+fn lower_priority() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        // who must be this thread's tid. Passing 0 would retarget the whole process.
+        let tid = libc::syscall(libc::SYS_gettid);
+        libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, 19);
+        // Idle IO class so recording writes win the disk. who 0 is this thread.
+        const IOPRIO_WHO_PROCESS: libc::c_int = 1;
+        const IOPRIO_CLASS_IDLE: libc::c_int = 3;
+        libc::syscall(
+            libc::SYS_ioprio_set,
+            IOPRIO_WHO_PROCESS,
+            0,
+            IOPRIO_CLASS_IDLE << 13,
+        );
     }
 }
 
@@ -64,6 +127,14 @@ fn run_once(cfg: &Config) -> Result<()> {
     clear_partials(nas);
     let today = Local::now().date_naive();
     let days = pending_date_dirs(&cfg.recordings_dir(), today);
+    if days.is_empty() {
+        write_state(&state_path, now)?;
+        publish_schedule(cfg, now);
+        info!(dir = %nas.display(), "nas backup pass finished");
+        return Ok(());
+    }
+
+    LIVE.running.store(true, Ordering::Relaxed);
     let mut failed = 0u32;
     for day in &days {
         if let Err(e) = archive_day(nas, day) {
@@ -76,11 +147,34 @@ fn run_once(cfg: &Config) -> Result<()> {
             );
         }
     }
+    LIVE.running.store(false, Ordering::Relaxed);
     if failed == 0 {
-        write_state(&state_path, now)?;
+        let finished = Utc::now();
+        write_state(&state_path, finished)?;
+        publish_schedule(cfg, finished);
         info!(days = days.len(), dir = %nas.display(), "nas backup pass finished");
+    } else {
+        // The thread retries on its hourly wake. The countdown matches that wake.
+        let retry = Utc::now() + Duration::hours(1);
+        LIVE.next_unix.store(retry.timestamp().max(0) as u64, Ordering::Relaxed);
     }
     Ok(())
+}
+
+fn publish_schedule(cfg: &Config, now: DateTime<Utc>) {
+    let enabled = cfg.backup.enabled();
+    LIVE.enabled.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        LIVE.next_unix.store(0, Ordering::Relaxed);
+        return;
+    }
+    let last = read_state(&cfg.paths.data_dir.join(STATE_NAME));
+    let next = match last {
+        Some(at) => at + Duration::days(cfg.backup.every_days as i64),
+        None => now,
+    };
+    let when = if next <= now { now } else { next };
+    LIVE.next_unix.store(when.timestamp().max(0) as u64, Ordering::Relaxed);
 }
 
 fn archive_day(nas: &Path, day: &DayDir) -> Result<()> {
@@ -101,21 +195,20 @@ fn archive_day(nas: &Path, day: &DayDir) -> Result<()> {
     Ok(())
 }
 
-/// Write the gzip archive from this process. The final name appears only after
-/// the gzip footer is on disk, so a crash cannot look like a finished backup.
+/// Write a zip from this process. The final name appears only after the
+/// central directory is on disk, so a crash cannot look like a finished backup.
 fn compress_dir(src: &Path, dest: &Path) -> Result<()> {
     let name = src.file_name().context("recording day has no name")?;
     let partial = partial_path(dest);
     let written = (|| -> Result<()> {
         let file = File::create(&partial)?;
-        let enc = GzEncoder::new(file, Compression::fast());
-        let mut builder = Builder::new(enc);
-        builder
-            .append_dir_all(name, src)
-            .with_context(|| format!("archive {}", src.display()))?;
-        builder.finish().context("finish archive")?;
-        let enc = builder.into_inner().context("take gzip writer")?;
-        enc.finish().context("finish gzip")?;
+        let mut zip = ZipWriter::new(file);
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(1))
+            .large_file(true);
+        write_tree(&mut zip, src, Path::new(name), options)?;
+        zip.finish().context("finish zip")?;
         Ok(())
     })();
     if let Err(err) = written {
@@ -127,6 +220,33 @@ fn compress_dir(src: &Path, dest: &Path) -> Result<()> {
     if len == 0 {
         let _ = fs::remove_file(dest);
         anyhow::bail!("archive is empty");
+    }
+    Ok(())
+}
+
+fn write_tree<W: Write + io::Seek>(
+    zip: &mut ZipWriter<W>,
+    dir: &Path,
+    prefix: &Path,
+    options: SimpleFileOptions,
+) -> Result<()> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?.filter_map(|entry| entry.ok()).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let name = prefix.join(entry.file_name());
+        if path.is_dir() {
+            write_tree(zip, &path, &name, options)?;
+            continue;
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let zip_name = name.to_string_lossy().replace('\\', "/");
+        zip.start_file(zip_name, options)
+            .with_context(|| format!("start {}", path.display()))?;
+        let mut input = File::open(&path)?;
+        io::copy(&mut input, zip).with_context(|| format!("copy {}", path.display()))?;
     }
     Ok(())
 }
@@ -162,7 +282,7 @@ fn clear_partials(nas: &Path) {
 fn is_partial(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with(".tar.gz.partial"))
+        .is_some_and(|n| n.ends_with(".zip.partial") || n.ends_with(".tar.gz.partial"))
 }
 
 fn backup_note(when: DateTime<Local>) -> String {
@@ -237,7 +357,7 @@ fn already_backed_up(dir: &Path) -> bool {
 }
 
 fn archive_path(nas: &Path, camera: &str, date: &str) -> PathBuf {
-    nas.join(camera).join(format!("{date}.tar.gz"))
+    nas.join(camera).join(format!("{date}.zip"))
 }
 
 fn dir_writable(dir: &Path) -> bool {
@@ -317,8 +437,8 @@ mod tests {
     }
 
     #[test]
-    fn archive_writes_tar_and_readme() {
-        let root = std::env::temp_dir().join(format!("vigil-backup-tar-{}", uuid::Uuid::new_v4()));
+    fn archive_writes_zip_and_readme() {
+        let root = std::env::temp_dir().join(format!("vigil-backup-zip-{}", uuid::Uuid::new_v4()));
         let day_path = root.join("recordings").join("cam5").join("2026-12-01");
         let nas = root.join("nas");
         fs::create_dir_all(&day_path).unwrap();
@@ -330,9 +450,10 @@ mod tests {
             path: day_path.clone(),
         };
         archive_day(&nas, &day).unwrap();
-        let archive = nas.join("cam5").join("2026-12-01.tar.gz");
-        let bytes = fs::read(&archive).unwrap();
-        assert!(bytes.starts_with(&[0x1f, 0x8b]));
+        let archive = nas.join("cam5").join("2026-12-01.zip");
+        let file = File::open(&archive).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        assert!(zip.by_name("2026-12-01/12-00-00.mp4").is_ok());
         assert!(!partial_path(&archive).exists());
         let note = fs::read_to_string(day_path.join(README_NAME)).unwrap();
         assert!(note.contains("已备份"));

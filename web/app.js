@@ -186,6 +186,10 @@ async function refreshHealth() {
         ? "尝试喂食，重试次数：" + (j.health.feed_retries || 0)
         : "下次喂食倒计时：" + formatCountdown(j.health.feed_in_secs);
     }
+    backupEnabled = !!j.health.backup_enabled;
+    backupRunning = !!j.health.backup_running;
+    backupDeadline = Date.now() + Math.max(0, Number(j.health.backup_in_secs) || 0) * 1000;
+    paintBackup();
   } catch {
     el.textContent = "offline";
     el.className = "health bad";
@@ -196,7 +200,30 @@ async function refreshHealth() {
     }
     const next = $("#feed-next");
     if (next) next.textContent = "";
+    backupEnabled = false;
+    paintBackup();
   }
+}
+
+let backupEnabled = false;
+let backupRunning = false;
+let backupDeadline = 0;
+
+function paintBackup() {
+  const el = $("#backup-next");
+  if (!el) return;
+  if (!backupEnabled) {
+    el.textContent = "";
+    el.className = "health";
+    return;
+  }
+  el.className = "health ok";
+  if (backupRunning) {
+    el.textContent = "备份当中";
+    return;
+  }
+  const secs = Math.max(0, Math.round((backupDeadline - Date.now()) / 1000));
+  el.textContent = "下次备份倒计时：" + formatCountdown(secs);
 }
 
 function setSignal(card, ok) {
@@ -545,6 +572,7 @@ document.addEventListener("click", (ev) => {
 loadLive();
 refreshHealth();
 setInterval(refreshHealth, 5000);
+setInterval(paintBackup, 1000);
 setInterval(() => {
   if (!document.hidden) refreshSnapshots();
 }, 200);

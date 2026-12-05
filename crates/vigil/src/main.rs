@@ -176,7 +176,7 @@ async fn run_daemon(config: PathBuf, web_dir: PathBuf) -> anyhow::Result<()> {
     }
     tokio::spawn(events.clone().sweep_timeouts());
     tokio::spawn(cleanup::run_cleanup(cfg.clone(), db.clone()));
-    tokio::spawn(backup::run(cfg.clone()));
+    backup::spawn(cfg.clone());
 
     let state = Arc::new(api::AppState {
         cfg: cfg.clone(),

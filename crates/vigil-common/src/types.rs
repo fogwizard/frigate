@@ -59,6 +59,15 @@ pub struct HealthStatus {
     /// Failed open writes since local midnight. Shown while `feed_trying` is set.
     #[serde(default)]
     pub feed_retries: u32,
+    /// NAS backup is configured.
+    #[serde(default)]
+    pub backup_enabled: bool,
+    /// A date directory is being written to the NAS.
+    #[serde(default)]
+    pub backup_running: bool,
+    /// Seconds until the next backup pass. Unused while `backup_running` is set.
+    #[serde(default)]
+    pub backup_in_secs: u64,
 }
 
 fn default_feed_serial() -> String {

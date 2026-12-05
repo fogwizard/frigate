@@ -120,6 +120,7 @@ async fn data_dir_bytes_cached(dir: &std::path::Path) -> u64 {
 }
 
 async fn health_status(st: &AppState) -> HealthStatus {
+    let backup = crate::backup::ui_status(Utc::now());
     HealthStatus {
         ok: true,
         version: st.version.clone(),
@@ -132,6 +133,9 @@ async fn health_status(st: &AppState) -> HealthStatus {
         feed_in_secs: crate::feed::secs_until_next_feed(Utc::now()),
         feed_trying: crate::feed::feeding_in_progress(&st.cfg, &st.db, Utc::now()),
         feed_retries: crate::feed::open_failure_count(Utc::now()),
+        backup_enabled: backup.enabled,
+        backup_running: backup.running,
+        backup_in_secs: backup.in_secs,
     }
 }
 

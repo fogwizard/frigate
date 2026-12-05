@@ -15,7 +15,7 @@ pub struct Config {
     pub cameras: HashMap<String, CameraConfig>,
     #[serde(default)]
     pub record: RecordConfig,
-    /// Copy finished recording days onto a NAS as tar.gz archives.
+    /// Copy finished recording days onto a NAS as zip archives.
     #[serde(default)]
     pub backup: BackupConfig,
     #[serde(default)]
@@ -208,7 +208,7 @@ pub struct BackupConfig {
     /// Days between backup passes. `0` turns the job off.
     #[serde(default)]
     pub every_days: u64,
-    /// NAS directory that receives `camX/YYYY-MM-DD.tar.gz`. Empty skips the job.
+    /// NAS directory that receives `camX/YYYY-MM-DD.zip`. Empty skips the job.
     #[serde(default)]
     pub nas_dir: PathBuf,
 }
