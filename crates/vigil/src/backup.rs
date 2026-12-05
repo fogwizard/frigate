@@ -2,11 +2,13 @@
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike, Utc};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
+use tar::Builder;
 use tracing::{info, warn};
 use vigil_common::Config;
 
@@ -59,6 +61,7 @@ fn run_once(cfg: &Config) -> Result<()> {
         return Ok(());
     }
 
+    clear_partials(nas);
     let today = Local::now().date_naive();
     let days = pending_date_dirs(&cfg.recordings_dir(), today);
     let mut failed = 0u32;
@@ -85,6 +88,10 @@ fn archive_day(nas: &Path, day: &DayDir) -> Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
+    // A finished name without a README is an interrupted copy. Replace it.
+    if dest.is_file() {
+        fs::remove_file(&dest)?;
+    }
     compress_dir(&day.path, &dest)?;
     let note = backup_note(Local::now());
     fs::write(day.path.join(README_NAME), note).with_context(|| {
@@ -94,27 +101,68 @@ fn archive_day(nas: &Path, day: &DayDir) -> Result<()> {
     Ok(())
 }
 
+/// Write the gzip archive from this process. The final name appears only after
+/// the gzip footer is on disk, so a crash cannot look like a finished backup.
 fn compress_dir(src: &Path, dest: &Path) -> Result<()> {
-    let parent = src.parent().context("recording day has no parent")?;
     let name = src.file_name().context("recording day has no name")?;
-    let status = Command::new("tar")
-        .arg("-czf")
-        .arg(dest)
-        .arg("-C")
-        .arg(parent)
-        .arg(name)
-        .status()
-        .context("start tar")?;
-    if !status.success() {
-        let _ = fs::remove_file(dest);
-        anyhow::bail!("tar exited {status}");
+    let partial = partial_path(dest);
+    let written = (|| -> Result<()> {
+        let file = File::create(&partial)?;
+        let enc = GzEncoder::new(file, Compression::fast());
+        let mut builder = Builder::new(enc);
+        builder
+            .append_dir_all(name, src)
+            .with_context(|| format!("archive {}", src.display()))?;
+        builder.finish().context("finish archive")?;
+        let enc = builder.into_inner().context("take gzip writer")?;
+        enc.finish().context("finish gzip")?;
+        Ok(())
+    })();
+    if let Err(err) = written {
+        let _ = fs::remove_file(&partial);
+        return Err(err);
     }
+    fs::rename(&partial, dest).with_context(|| format!("rename {}", partial.display()))?;
     let len = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     if len == 0 {
         let _ = fs::remove_file(dest);
-        anyhow::bail!("tar wrote an empty archive");
+        anyhow::bail!("archive is empty");
     }
     Ok(())
+}
+
+fn partial_path(dest: &Path) -> PathBuf {
+    let mut name = dest.as_os_str().to_os_string();
+    name.push(".partial");
+    PathBuf::from(name)
+}
+
+fn clear_partials(nas: &Path) {
+    let Ok(cams) = fs::read_dir(nas) else {
+        return;
+    };
+    for cam in cams.flatten() {
+        let path = cam.path();
+        if path.is_file() && is_partial(&path) {
+            let _ = fs::remove_file(path);
+            continue;
+        }
+        let Ok(files) = fs::read_dir(&path) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let file = file.path();
+            if file.is_file() && is_partial(&file) {
+                let _ = fs::remove_file(file);
+            }
+        }
+    }
+}
+
+fn is_partial(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(".tar.gz.partial"))
 }
 
 fn backup_note(when: DateTime<Local>) -> String {
@@ -283,7 +331,9 @@ mod tests {
         };
         archive_day(&nas, &day).unwrap();
         let archive = nas.join("cam5").join("2026-12-01.tar.gz");
-        assert!(archive.metadata().unwrap().len() > 0);
+        let bytes = fs::read(&archive).unwrap();
+        assert!(bytes.starts_with(&[0x1f, 0x8b]));
+        assert!(!partial_path(&archive).exists());
         let note = fs::read_to_string(day_path.join(README_NAME)).unwrap();
         assert!(note.contains("已备份"));
         assert!(note.starts_with("2026年"));
