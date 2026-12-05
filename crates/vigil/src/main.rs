@@ -1,4 +1,5 @@
 mod api;
+mod backup;
 mod cleanup;
 mod ctl;
 mod db;
@@ -175,6 +176,7 @@ async fn run_daemon(config: PathBuf, web_dir: PathBuf) -> anyhow::Result<()> {
     }
     tokio::spawn(events.clone().sweep_timeouts());
     tokio::spawn(cleanup::run_cleanup(cfg.clone(), db.clone()));
+    tokio::spawn(backup::run(cfg.clone()));
 
     let state = Arc::new(api::AppState {
         cfg: cfg.clone(),

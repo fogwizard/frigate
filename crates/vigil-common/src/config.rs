@@ -15,6 +15,9 @@ pub struct Config {
     pub cameras: HashMap<String, CameraConfig>,
     #[serde(default)]
     pub record: RecordConfig,
+    /// Copy finished recording days onto a NAS as tar.gz archives.
+    #[serde(default)]
+    pub backup: BackupConfig,
     #[serde(default)]
     pub events: EventsConfig,
     #[serde(default)]
@@ -196,6 +199,32 @@ impl Default for RecordConfig {
             max_gb: default_max_gb(),
             segment_secs: default_segment_secs(),
         }
+    }
+}
+
+/// Pack each finished `recordings/camX/YYYY-MM-DD` directory onto the NAS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupConfig {
+    /// Days between backup passes. `0` turns the job off.
+    #[serde(default)]
+    pub every_days: u64,
+    /// NAS directory that receives `camX/YYYY-MM-DD.tar.gz`. Empty skips the job.
+    #[serde(default)]
+    pub nas_dir: PathBuf,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            every_days: 0,
+            nas_dir: PathBuf::new(),
+        }
+    }
+}
+
+impl BackupConfig {
+    pub fn enabled(&self) -> bool {
+        self.every_days > 0 && !self.nas_dir.as_os_str().is_empty()
     }
 }
 
